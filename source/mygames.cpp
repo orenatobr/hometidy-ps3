@@ -66,7 +66,29 @@ std::string platformOf(const std::string& id) {
     return id.substr(prefix.size(), id.size() - prefix.size() - suffix.size());
 }
 
+// Mount actions are URL encoded.
+std::string urlDecode(const std::string& in) {
+    std::string out;
+    for (std::size_t i = 0; i < in.size(); ++i) {
+        if (in[i] == '+') {
+            out.push_back(' ');
+        } else if (in[i] == '%' && i + 2 < in.size() && std::isxdigit(static_cast<unsigned char>(in[i + 1])) &&
+                   std::isxdigit(static_cast<unsigned char>(in[i + 2]))) {
+            out.push_back(static_cast<char>(std::strtol(in.substr(i + 1, 2).c_str(), nullptr, 16)));
+            i += 2;
+        } else {
+            out.push_back(in[i]);
+        }
+    }
+    return out;
+}
+
 }  // namespace
+
+std::string fileName(const std::string& action) {
+    const std::string path = urlDecode(action);
+    return path.substr(path.find_last_of('/') + 1);  // npos + 1 == 0: the whole text
+}
 
 bool balanced(const std::string& text) {
     std::vector<std::string> stack;
@@ -216,21 +238,6 @@ std::optional<std::string> List::reorderedAll(const std::vector<std::vector<std:
 
 std::string relinkIcons(const std::string& text, const std::function<std::string(const std::string&)>& coverOf, int* changed) {
     static const std::string kAction = "<P key=\"module_action\"><>", kIcon = "<P key=\"icon\"><>", kEnd = "</>";
-    auto urlDecode = [](const std::string& in) {
-        std::string out;
-        for (std::size_t i = 0; i < in.size(); ++i) {
-            if (in[i] == '+') {
-                out.push_back(' ');
-            } else if (in[i] == '%' && i + 2 < in.size() && std::isxdigit(static_cast<unsigned char>(in[i + 1])) &&
-                       std::isxdigit(static_cast<unsigned char>(in[i + 2]))) {
-                out.push_back(static_cast<char>(std::strtol(in.substr(i + 1, 2).c_str(), nullptr, 16)));
-                i += 2;
-            } else {
-                out.push_back(in[i]);
-            }
-        }
-        return out;
-    };
     std::string out;
     int count = 0;
     std::size_t pos = 0;

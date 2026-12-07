@@ -8,6 +8,8 @@
 #include <cstring>
 #include <vector>
 
+#include "fsx.h"
+
 namespace isoinfo {
 namespace {
 
@@ -75,7 +77,22 @@ std::string sfoString(const std::vector<std::uint8_t>& sfo, const char* key) {
     return "";
 }
 
+// A title id goes into a URL: letters and digits only, of a plausible length.
+std::string checkedId(const std::string& id) {
+    if (id.size() < 8 || id.size() > 12) return "";
+    for (const char c : id) {
+        if (!std::isalnum(static_cast<unsigned char>(c))) return "";
+    }
+    return id;
+}
+
 }  // namespace
+
+std::string sfoTitleId(const std::string& sfoPath) {
+    std::vector<std::uint8_t> bytes;
+    if (!fsx::readBytes(sfoPath, bytes, kMaxSfo)) return "";
+    return checkedId(sfoString(bytes, "TITLE_ID"));
+}
 
 std::string ps3TitleId(const std::string& isoPath) {
     std::FILE* f = std::fopen(isoPath.c_str(), "rb");
@@ -92,11 +109,7 @@ std::string ps3TitleId(const std::string& isoPath) {
         }
     }
     std::fclose(f);
-    if (id.size() < 8 || id.size() > 12) return "";  // not a title id
-    for (const char c : id) {
-        if (!std::isalnum(static_cast<unsigned char>(c))) return "";  // it goes into a URL
-    }
-    return id;
+    return checkedId(id);
 }
 
 }  // namespace isoinfo

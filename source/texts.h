@@ -77,6 +77,7 @@ enum class Id {
     CoversNetHint,
     CvLinked,          // "%d icons linked in the game list"
     CoversLinkedHint,
+    NtfsStatus,        // "%d on NTFS drives"
     Count_
 };
 

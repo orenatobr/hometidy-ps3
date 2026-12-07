@@ -70,7 +70,20 @@ App::App(gfx::Canvas& canvas, platform::Env env) : c_(canvas), env_(std::move(en
 // ------------------------------------------------------------- lifecycle --
 
 void App::scanGames() {
-    games_ = library::scan(env_.roots);
+    games_ = library::scan(env_.roots, env_.wmtmpDir);
+    // A game on an NTFS drive keeps its cover and completed mark: from the app's own copy when webMAN wrote the disc
+    // icon over it (or renamed the stub), or from the ISO folder it moved out of.
+    const std::string backup = env_.appDir + "/backup";
+    for (library::Game& g : games_) {
+        if (!g.ntfs) continue;
+        const std::string master = masterCover(g);
+        const std::string from = fsx::exists(master) ? master : g.kept;
+        if (!from.empty() && tasks::adoptCover(from, g.cover, backup).status == tasks::Status::Ok) {
+            g.image = g.cover;
+            platform::log("ntfs: cover of %s taken from %s", g.name.c_str(), from.c_str());
+        }
+        if (!g.image.empty()) tasks::rememberCover(g.image, master, backup);
+    }
     std::stable_sort(games_.begin(), games_.end(), [&](const library::Game& a, const library::Game& b) {
         return sorter::less(sorter::makeKey(a.name, rules_), sorter::makeKey(b.name, rules_));
     });
@@ -100,9 +113,17 @@ void App::load() {
     }
 
     scanGames();
-    platform::log("loaded: rules=%lu games=%lu tabs=%lu storageOk=%d", static_cast<unsigned long>(rules_.size()),
-                  static_cast<unsigned long>(games_.size()), static_cast<unsigned long>(tabs_.size()), env_.storageOk);
+    platform::log("loaded: rules=%lu games=%lu ntfs=%d tabs=%lu storageOk=%d", static_cast<unsigned long>(rules_.size()),
+                  static_cast<unsigned long>(games_.size()), ntfsGames(), static_cast<unsigned long>(tabs_.size()), env_.storageOk);
     screen_ = Screen::Home;
+}
+
+std::string App::masterCover(const library::Game& g) const {
+    return env_.appDir + "/ntfs/" + library::label(g.platform) + "_" + g.name + ".png";
+}
+
+int App::ntfsGames() const {
+    return int(std::count_if(games_.begin(), games_.end(), [](const library::Game& g) { return g.ntfs; }));
 }
 
 // ----------------------------------------------------------------- input --
@@ -306,6 +327,12 @@ void App::toggleMark() {
     if (r.status == tasks::Status::NothingToDo) toast(tr(Id::ToastAlready), col::amber);
     else if (r.status != tasks::Status::Ok) toast(statusText(r.status), col::red);
     dropCover(g->image);  // reload the new pixels
+    if (g->ntfs && r.status == tasks::Status::Ok) {
+        fsx::removeFile(masterCover(*g));  // so an unmark is not undone by an older copy
+        tasks::rememberCover(g->image, masterCover(*g), dir);
+        linkIcons();  // webMAN may still show its placeholder for this game
+        if (iconsFailed_) toast(tr(Id::FailTitle), col::amber);
+    }
 }
 
 // ------------------------------------------------------------- utilities --
@@ -496,6 +523,9 @@ void App::drawHome() {
         if (i == 0 && listGames_ > 0) {
             const std::string note = listMoves_ > 0 ? fmt(tr(Id::ListMoves).c_str(), listMoves_) : tr(Id::ListSorted);
             c_.text(note, Size::Small, listMoves_ > 0 ? col::amber : col::green, px + sw / 2, py + 52, Align::Center);
+        } else if (i == 1) {
+            const int n = ntfsGames();
+            c_.text(fmt(tr(Id::NtfsStatus).c_str(), n), Size::Small, n > 0 ? col::green : col::muted, px + sw / 2, py + 52, Align::Center);
         }
     }
     const int noteY = top + 3 * (cardH + gap) + 4;
@@ -603,9 +633,9 @@ void App::linkIcons() {
     iconsFailed_ = false;
     std::string xml;
     if (!fsx::readFile(env_.xmlPath, xml)) return;
-    const auto coverOf = [](const std::string& base) -> std::string {
-        for (const char* ext : {".png", ".jpg", ".jpeg"}) {
-            if (fsx::exists(base + ext)) return base + ext;
+    const auto coverOf = [this](const std::string& base) -> std::string {
+        for (const char* ext : {".PNG", ".png", ".jpg", ".JPG", ".jpeg"}) {  // the console tells upper and lower case apart
+            if (fsx::exists(env_.deviceRoot + base + ext)) return base + ext;
         }
         return "";
     };
@@ -619,7 +649,7 @@ void App::linkIcons() {
 
 void App::startCovers() {
     if (!http_) http_ = platform::makeHttp(env_);
-    sync_ = std::make_unique<coversync::Sync>(*http_, games_, env_.appDir + "/covers.db");
+    sync_ = std::make_unique<coversync::Sync>(*http_, games_, env_.appDir + "/covers.db", env_.appDir + "/backup");
     platform::log("covers: start, %lu games", static_cast<unsigned long>(games_.size()));
 }
 
@@ -812,7 +842,7 @@ void App::drawMark() {
         const Cover& cv = cover(*cur);
         const bool marked = cv.state == tasks::CoverState::Marked;
         c_.card(kMargin, 560, 1280 - 2 * kMargin, 56, 28, col::card, 2, col::line);
-        c_.text(cur->title, Size::Body, col::text, kMargin + 28, 574, Align::Left, 760);
+        c_.text(cur->ntfs ? cur->title + "  \xC2\xB7  NTFS" : cur->title, Size::Body, col::text, kMargin + 28, 574, Align::Left, 760);
         if (marked) {
             c_.checkBadge(1280 - kMargin - 176, 588, 14, col::green, col::bg);
             c_.text(tr(Id::Marked), Size::Body, col::green, 1280 - kMargin - 146, 574);

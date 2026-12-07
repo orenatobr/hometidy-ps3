@@ -183,7 +183,7 @@ Env init() {
     env.roots = {{"/dev_hdd0/PS3ISO", library::Platform::Ps3},
                  {"/dev_hdd0/PS2ISO", library::Platform::Ps2},
                  {"/dev_hdd0/PSXISO", library::Platform::Psx}};
-    // Games kept on an external drive show up too (webMAN mounts them from /dev_usb00x).
+    // Games on a FAT32 external drive. An NTFS drive is only readable by webMAN: its games come from wmtmpDir.
     for (int i = 0; i < 4; ++i) {
         char base[32];
         snprintf(base, sizeof base, "/dev_usb00%d", i);
@@ -191,6 +191,7 @@ Env init() {
         env.roots.push_back({std::string(base) + "/PS2ISO", library::Platform::Ps2});
         env.roots.push_back({std::string(base) + "/PSXISO", library::Platform::Psx});
     }
+    env.wmtmpDir = "/dev_hdd0/tmp/wmtmp";
     env.storageOk = fsx::isDir("/dev_hdd0");
 
     s32 value = 0;

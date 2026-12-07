@@ -5,6 +5,7 @@
 
 #include "badge.h"
 #include "fsx.h"
+#include "library.h"
 #include "mygames.h"
 
 namespace tasks {
@@ -21,6 +22,23 @@ bool readCover(const std::string& path, std::vector<std::uint8_t>& file, badge::
 std::string baseName(const std::string& path) {
     const auto slash = path.find_last_of('/');
     return slash == std::string::npos ? path : path.substr(slash + 1);
+}
+
+// webMAN's cached ICON0.PNG, as the disc has it: nobody chose it and nobody marked it.
+bool plainDiscIcon(const badge::Image& img) { return img.w == 320 && img.h == 176 && !badge::isMarked(img); }
+
+// Writes the picture of cover `from` to `to`, reads it back, and moves the saved original of its mark along.
+Result writeCover(const std::vector<std::uint8_t>& picture, const std::string& from, const std::string& to, const std::string& backupDir) {
+    if (!fsx::writeBytes(to, picture)) return {Status::WriteFailed, "", false};
+    std::vector<std::uint8_t> back;
+    if (!fsx::readBytes(to, back, kMaxCover) || back != picture) return {Status::VerifyFailed, "", false};
+    const std::string original = coverBackupPath(to, backupDir);
+    fsx::removeFile(original);  // whatever it held belonged to the picture just replaced
+    if (fsx::exists(coverBackupPath(from, backupDir))) {
+        fsx::makeDirs(backupDir + "/covers");
+        fsx::copyFile(coverBackupPath(from, backupDir), original);
+    }
+    return {};
 }
 
 }  // namespace
@@ -50,7 +68,9 @@ std::optional<SortPlan> planSort(const std::string& xml, const std::vector<sorte
             e.row.key = seg.games[i].key;
             e.row.name = sorter::prettyTitle(seg.games[i].title);
             e.row.from = int(i);
-            e.key = sorter::makeKey(seg.games[i].title, rules);
+            // An NTFS game may carry the title from the disc: sort it by file name, like the games on the internal disk.
+            const std::string stub = library::stubName(mygames::fileName(seg.games[i].action));
+            e.key = sorter::makeKey(stub.empty() ? seg.games[i].title : stub, rules);
             entries.push_back(std::move(e));
         }
         std::stable_sort(entries.begin(), entries.end(),
@@ -117,6 +137,44 @@ std::optional<IconPlan> planIcons(const std::string& xml, const std::function<st
 Result applyIcons(const std::string& path, const IconPlan& plan, const std::string& backupDir, const std::string& stamp) {
     if (plan.changed == 0) return {Status::NothingToDo, "", false};
     return writeWithBackup(path, plan.original, plan.fixed, backupDir, stamp);
+}
+
+bool isDiscIcon(const std::string& path) {
+    std::vector<std::uint8_t> file;
+    badge::Image img;
+    return readCover(path, file, img) && img.w == 320 && img.h == 176;
+}
+
+Result adoptCover(const std::string& from, const std::string& to, const std::string& backupDir) {
+    std::vector<std::uint8_t> source, old;
+    badge::Image img;
+    if (fsx::readBytes(to, old, kMaxCover)) {
+        badge::Image oldImg;
+        if (!badge::decode(old, oldImg) || !plainDiscIcon(oldImg)) return {Status::NothingToDo, "", false};
+    }
+    if (!readCover(from, source, img)) return {Status::Unsupported, "", false};
+    if (source == old) return {Status::NothingToDo, "", false};
+
+    std::string replaced;
+    if (!old.empty()) {
+        char hash[16];
+        std::snprintf(hash, sizeof hash, "%08x", fsx::fnv1a(to));
+        fsx::makeDirs(backupDir + "/replaced");
+        replaced = backupDir + "/replaced/" + hash + "_" + baseName(to);
+        if (!fsx::writeBytes(replaced, old)) return {Status::BackupFailed, "", false};
+    }
+    Result r = writeCover(source, from, to, backupDir);
+    r.backupPath = replaced;
+    return r;
+}
+
+Result rememberCover(const std::string& cover, const std::string& master, const std::string& backupDir) {
+    std::vector<std::uint8_t> picture, old;
+    badge::Image img;
+    if (!readCover(cover, picture, img)) return {Status::Unsupported, "", false};
+    if (plainDiscIcon(img) || (fsx::readBytes(master, old, kMaxCover) && old == picture)) return {Status::NothingToDo, "", false};
+    fsx::makeDirs(master.substr(0, master.find_last_of('/')));
+    return writeCover(picture, cover, master, backupDir);
 }
 
 std::string coverBackupPath(const std::string& coverPath, const std::string& backupDir) {

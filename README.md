@@ -6,6 +6,8 @@ A PS3 homebrew app for consoles with custom firmware and webMAN MOD. It does thr
 2. **Mark as completed**: draws a green check on the cover of a game you finished. You can remove it later.
 3. **Update covers**: compares the cover next to each PS3, PS2 and PS1 game with the cover repository and downloads the ones that are missing or different, with a progress bar that names the image being downloaded.
 
+All three include the games on an NTFS external drive (see [Games on an NTFS drive](#games-on-an-ntfs-drive)).
+
 It runs on the console, with the controller. No computer needed. There is a sibling project for the Wii U: [hometidy-wiiu](https://github.com/orenatobr/hometidy-wiiu).
 
 > **Status:** built and tested on a desktop (every screen is rendered by a host preview, the sort and the green check run against real files). **It has not been run on a real PS3 yet.** Back up your game list first; the app also saves its own backups (see below).
@@ -32,6 +34,18 @@ The badge is the same one the `ps3tweaks` FTP cover marker draws (a green rounde
 
 webMAN rebuilds `mygames.xml` when you refresh its list, and that puts its own order back. Run **Sort game list** again after a refresh. Close the app and open the game column again to see the new order.
 
+## Games on an NTFS drive
+
+webMAN reads NTFS with a driver of its own, so no other app can open the drive: `/dev_ntfs0:` exists for webMAN and its FTP server only. What HomeTidy reads is on the internal disk. For every game on the drive webMAN keeps a stub in `/dev_hdd0/tmp/wmtmp` (`<name>.ntfs[PS3ISO]`, `<name>.iso.ntfs[PS3ISO]`, or `[PSXISO]` for PS1) and takes the game's cover from the image next to the stub.
+
+**Before the first run:** in webMAN setup (`http://<console ip>/setup.ps3`) tick `/dev_ntfs` and save, then refresh the game list (SELECT+L3). Without it webMAN does not create stubs for games you add to the drive, and a game with no stub is invisible to webMAN and to HomeTidy. The first screen says how many NTFS games it found. webMAN's own scan does not list PS2 games from NTFS.
+
+- **Sort game list** treats NTFS games like any other. They are ordered by file name, even when webMAN shows the title from the disc.
+- **Mark as completed** and **Update covers** work on the cover in `wmtmp` (`<stub name>.PNG`). Nothing is written to the external drive. When a cover is added for a game that still shows webMAN's default icon, the game list is pointed at it (backup first).
+- **A game you moved from the internal disk** gets back the cover left in `PS3ISO`, completed mark included, the first time the app starts.
+- **A refresh can put the disc icon back** over a cover. The app keeps its own copy of each NTFS cover in `/dev_hdd0/hometidy/ntfs/` and restores it at the next start. The replaced icon is saved to `backup/replaced/`.
+- **The title id** for the GameTDB fallback comes from the `.SFO` webMAN extracts, which many games only have after being played once. Without it the cover is looked for by name (libretro, then TheGamesDB), and a cover the game already has is kept instead of being replaced by a name match from another region.
+
 ## Series table
 
 Order inside a series follows release date, and a series sits in the list under its own name without the leading article (every *Ratchet & Clank* game goes under **Ratchet & Clank**, *The Last of Us* under **L**). The built-in table is in `source/default_rules.cpp` and comes from memory, so some months can be off. Titles that match no rule are grouped by the text before ":" or " - " and ordered by their trailing number, so unlisted sequels still sit together.
@@ -52,6 +66,8 @@ Patterns are matched as whole words against the lowercase title without punctuat
 /dev_hdd0/hometidy/
   backup/mygames_<date>_<time>.xml      game list backups
   backup/covers/<hash>_<name>.png       original covers
+  backup/replaced/<hash>_<name>.PNG     disc icons replaced by a restored cover
+  ntfs/<platform>_<name>.png            copy of each NTFS game's cover
   covers.db                             what the cover update wrote (repository id and local id per cover)
   cacert.pem                            trusted root certificates, written at each cover update
   series.txt                            optional, your series rules
@@ -96,7 +112,7 @@ tools/host_preview.sh /tmp/fake_console /tmp/shots   # needs Python 3 with Pillo
 | --- | --- |
 | `source/sorter.*`, `default_rules.*` | Title cleaning, series table, sort keys. |
 | `source/mygames.*` | Reader and editor of the webMAN game list. |
-| `source/library.*` | Finds the game images and their covers. |
+| `source/library.*` | Finds the game images (and webMAN's NTFS stubs) and their covers. |
 | `source/covers.*`, `coversync.*`, `frame.*`, `isoinfo.*`, `sha1.*` | The cover update: names and URLs, the state machine, the 160 x 160 frame, the PS3 title id reader, git blob ids. |
 | `source/http.h`, `http_curl.*` | The HTTP client interface and its libcurl implementation (console). |
 | `source/badge.*` | Draws, detects and removes the green check on a PNG or JPEG. |

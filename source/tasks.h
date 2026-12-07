@@ -107,6 +107,19 @@ Result markCover(const std::string& path, const std::string& backupDir);
 /// another tool) the badge area is rebuilt from its surroundings and `approximate` is set.
 Result unmarkCover(const std::string& path, const std::string& backupDir);
 
+/// True for the 320 x 176 icon webMAN takes from a PS3 disc: a placeholder, not a cover anybody chose.
+bool isDiscIcon(const std::string& path);
+
+/// Gives a game that moved to an NTFS drive the cover it had before, completed mark included.
+///
+/// Only writes when `to` does not exist or is an unmarked disc icon (saved to `backupDir`/replaced first). The
+/// saved original of a mark on `from` follows, so unmarking still restores it exactly.
+Result adoptCover(const std::string& from, const std::string& to, const std::string& backupDir);
+
+/// Keeps a copy of an NTFS game's cover, so it can be put back when webMAN writes the disc icon over it or renames
+/// the stub. Does nothing for an unmarked disc icon, which is not worth keeping.
+Result rememberCover(const std::string& cover, const std::string& master, const std::string& backupDir);
+
 /// Where the first original of a cover is kept.
 std::string coverBackupPath(const std::string& coverPath, const std::string& backupDir);
 

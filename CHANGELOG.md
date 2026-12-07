@@ -2,6 +2,16 @@
 
 Every release lists what changed here, newest first. The section of a version is its release notes: `tools/release_notes.sh` prints it and `tools/dist.sh` refuses to package a version that has none. The version lives in `VERSION`; the app, `PARAM.SFO`, the package art and the file names (`hometidy_ps3_v<version>.pkg`) all read it, and the tag is `v<version>`.
 
+## v1.4.0
+- New: games on an **NTFS external drive** can be sorted, marked as completed and given covers. Before this version the app never saw them: it looked in `/dev_usb00x`, where only FAT32 drives appear, and webMAN's `/dev_ntfs0:` cannot be opened by another app. The app now reads the stubs webMAN keeps in `/dev_hdd0/tmp/wmtmp` and writes covers next to them. Nothing is written to the drive.
+- Before using it, tick `/dev_ntfs` in webMAN setup and refresh the game list (SELECT+L3), so games added to the drive get a stub.
+- NTFS games are sorted by file name, because webMAN shows some of them with the title from the disc.
+- A game moved from the internal disk gets back its old cover and completed mark when the app starts. The app keeps a copy of every NTFS cover and puts it back if a webMAN refresh writes the disc icon over it.
+- A mark on an NTFS game's cover is drawn on the new picture when Update covers replaces it.
+- Update covers: some TheGamesDB thumbnails failed with "not a usable image" (progressive JPEGs the image library rejects). The larger rendition of the same art is used then.
+- The first screen shows how many NTFS games were found.
+- Checked against a copy of the owner's console (game list, stubs and covers of 33 PS3 games on NTFS) with the real cover servers, on a case-sensitive volume: the 33 games appear, get covers and keep the 2 completed marks; starting from no cover at all, all 33 download. Not run on the console itself yet.
+
 ## v1.3.2
 - LittleBigPlanet Karting now comes after LittleBigPlanet 3. It is a spin-off, and its real 2012 release date put it between 2 and 3. The rule keeps a later date on purpose, so the series reads LittleBigPlanet, 2, 3, Karting. A test covers both the series and the full library order.
 

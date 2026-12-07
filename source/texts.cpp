@@ -55,12 +55,12 @@ const char* const kRows[] = {
     "Mark removed",
     "Mark removed (approximate: no original was saved)",
     "Already marked",
-    "This game has no cover image to mark.",
-    "No games with a PS3ISO, PS2ISO or PSXISO image were found.",
+    "This game has no cover yet. Run Update covers first.",
+    "No games found in PS3ISO, PS2ISO or PSXISO. For an NTFS drive, turn on /dev_ntfs in webMAN setup and refresh the game list.",
     "Could not open the console storage (/dev_hdd0).",
     "Update covers",
     "Downloads new or different covers for your PS3, PS2 and PS1 games from the cover repositories.",
-    "Each game's cover is looked up in the cover repositories; a PS3 game they do not have is looked up by title id on a fallback server (GameTDB). A missing or different cover is downloaded, shrunk to 160 x 160 and written over the old one, even if it carries the completed mark.",
+    "Each game's cover is looked up in the cover repositories; a PS3 game they do not have is looked up by title id on a fallback server (GameTDB). A missing or different cover is downloaded, shrunk to 160 x 160 and written over the old one. Games on an NTFS drive get theirs in webMAN's cache on the console.",
     "Source",
     "Start",
     "Stop",
@@ -78,6 +78,7 @@ const char* const kRows[] = {
     "Check the network connection and the console date and time (secure connections need both).",
     "%d icons linked in the game list",
     "webMAN showed its default icon for these games. Close this app and open the game column again to see the covers.",
+    "%d on NTFS drives",
 };
 
 static_assert(sizeof(kRows) / sizeof(kRows[0]) == static_cast<int>(Id::Count_), "string table out of sync");

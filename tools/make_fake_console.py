@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Builds a fake console tree for the host preview: a webMAN game list in the wrong order,
-PS3ISO / PS2ISO / PSXISO folders with empty image files and generated covers."""
+PS3ISO / PS2ISO / PSXISO folders with empty image files and generated covers, and the stubs webMAN keeps for the
+games of an NTFS drive."""
 import colorsys
 import random
 import sys
@@ -20,6 +21,8 @@ PS3 = [
     "Sly Cooper - Thieves in Time (USA) (En,Fr,Es,Pt)", "Sorcery (USA) (En,Fr,Es)", "Tales of Graces f (USA)",
     "Tales of Xillia (USA) (En,Fr,Es)", "Tales of Xillia 2 (USA) (En,Fr,Es)", "Yakuza - Dead Souls (USA)",
 ]
+# On the NTFS drive: only a stub on the console. The first two kept their old cover in PS3ISO (one of them marked).
+NTFS = ["Folklore (USA) (En,Fr,De,Es,It)", "Dark Cloud (USA)", "Enchanted Arms (USA)"]
 PS2 = ["Final Fantasy X (USA)", "Final Fantasy X-2 (USA)", "Suikoden III (USA)", "Suikoden V (USA)", "Wild Arms 3 (USA)",
        "Wild Arms - Alter Code F (USA)", "Shadow Hearts - Covenant (USA)", "Tales of Legendia (USA)"]
 PSX = ["Final Fantasy VII (USA) (Disc 1)", "Final Fantasy VII (USA) (Disc 2)", "Final Fantasy VII (USA) (Disc 3)",
@@ -68,10 +71,18 @@ def entry(key: str, title: str, folder: str, fname: str) -> str:
             f'<P key="info"><>hdd0/{folder}</></P></T>')
 
 
-def segment(name: str, folder: str, titles: list, shuffle_seed: int) -> str:
-    order = list(range(len(titles)))
+def ntfs_entry(key: str, name: str) -> str:
+    stub = name.replace(" ", "+")
+    return (f'<T key="{key}" include="inc"><P key="icon"><>/dev_hdd0/tmp/wm_icons/icon_wm_ps3.png</></P>'
+            f'<P key="title"><>{name}</></P><P key="module_action"><>/mount_ps3/dev_hdd0/tmp/wmtmp/{stub}.ntfs[PS3ISO]</></P>'
+            f'<P key="info"><>ntfs0/PS3ISO</></P></T>')
+
+
+def segment(name: str, folder: str, titles: list, shuffle_seed: int, ntfs: tuple = ()) -> str:
+    order = list(range(len(titles) + len(ntfs)))
     random.Random(shuffle_seed).shuffle(order)
     defs = "".join(entry(f"{i:04d}", titles[i], folder, titles[i]) for i in range(len(titles)))
+    defs += "".join(ntfs_entry(f"{len(titles) + i:04d}", t) for i, t in enumerate(ntfs))
     tags = "".join(f'<I class="type:x-xmb/module-action" key="{i:04d}" attr="{i:04d}"/>' for i in order)
     return f'<V id="seg_wm_{name}_items"><A><T key="inc"><P key="module_name"><>idle_plugin</></P></T>{defs}</A><I>{tags}</I></V>'
 
@@ -87,9 +98,15 @@ def main(root: Path) -> None:
                 cover(t).save(d / f"{t}.png")
     # one cover already marked by another tool (the ps3tweaks FTP marker draws this same badge)
     mark(cover(PS3[4])).save(hdd / "PS3ISO" / f"{PS3[4]}.png")
+    wmtmp = hdd / "tmp" / "wmtmp"
+    wmtmp.mkdir(parents=True, exist_ok=True)
+    for i, t in enumerate(NTFS):
+        (wmtmp / f"{t}.ntfs[PS3ISO]").write_bytes(b"stub")
+        if i < 2:
+            (mark(cover(t)) if i == 0 else cover(t)).save(hdd / "PS3ISO" / f"{t}.png")
     xml = ('<?xml version="1.0" encoding="UTF-8"?><X version="1.0"><V id="seg_mygames"><A><T key="wm_ps3"><P key="title"><>PLAYSTATION®3</></P>'
            f'<P key="info"><>{len(PS3)} Jogos PS3</></P></T></A><I><Q class="type:x-xmb/folder-pixmap" key="wm_ps3" attr="wm_ps3" src="#seg_wm_ps3_items"/></I></V>'
-           + segment("ps3", "PS3ISO", PS3, 3) + segment("ps2", "PS2ISO", PS2, 5) + segment("psx", "PSXISO", PSX, 7) + "</X>")
+           + segment("ps3", "PS3ISO", PS3, 3, tuple(NTFS)) + segment("ps2", "PS2ISO", PS2, 5) + segment("psx", "PSXISO", PSX, 7) + "</X>")
     (hdd / "xmlhost" / "game_plugin").mkdir(parents=True, exist_ok=True)
     (hdd / "xmlhost" / "game_plugin" / "mygames.xml").write_text(xml, encoding="utf-8")
     print(f"fake console at {root}")

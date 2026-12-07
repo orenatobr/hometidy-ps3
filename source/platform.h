@@ -27,6 +27,8 @@ struct Env {
     std::string appDir;                ///< Backups, config, series.txt and the log live here.
     std::string xmlPath;               ///< The webMAN game list (mygames.xml).
     std::vector<library::Root> roots;  ///< ISO folders to scan for covers.
+    std::string wmtmpDir;              ///< webMAN's cache, where it lists the games of NTFS drives.
+    std::string deviceRoot;            ///< Put before a "/dev_..." path read from the game list; empty on the console.
     bool storageOk = false;            ///< The console storage could be opened.
     bool circleConfirms = false;       ///< Circle is "enter" (Japanese layout) instead of cross.
 };
