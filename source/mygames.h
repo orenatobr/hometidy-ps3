@@ -68,6 +68,9 @@ private:
     std::vector<std::vector<Slot>> slots_;  ///< Parallel to segments_.
 };
 
+/// File name of the game a mount action points to ("/mount_ps3/dev_hdd0/PS3ISO/A+B.iso" -> "A B.iso").
+std::string fileName(const std::string& action);
+
 /// Links the cover of every game whose icon is webMAN's placeholder.
 ///
 /// webMAN writes a placeholder icon (a path under `/wm_icons/`) for a game that has no cover when it builds the

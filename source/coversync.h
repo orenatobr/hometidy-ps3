@@ -12,6 +12,11 @@
 // included, unless it is the same picture with only the mark added (the mark stays).
 // Every download is checked against the announced id before it is used.
 //
+// A game on an NTFS drive (library::Game::ntfs) differs in three ways. Its title id comes from the PARAM.SFO webMAN
+// extracted, because the disc image cannot be opened. Without that id, a cover it already has is kept when the
+// repository does not list the game by name, instead of being swapped for a guess. And a mark on its old cover
+// is drawn on the new one, since the old one is often just webMAN's disc icon.
+//
 // The sync is a state machine: call step() once per frame and draw progress().
 #pragma once
 
@@ -61,9 +66,10 @@ class Sync {
 public:
     /// Args:
     ///     client: HTTP client; must outlive the sync.
-    ///     games: Games to look at (their `dir`, `name`, `file`, `image` and `platform` are used).
+    ///     games: Games to look at (see library::Game: names, image, cover target, platform and the NTFS fields).
     ///     dbPath: Where the record of written covers is kept (empty: not kept).
-    Sync(http::Client& client, std::vector<library::Game> games, std::string dbPath = "");
+    ///     backupDir: Where the picture under a carried-over mark is saved (empty: not saved).
+    Sync(http::Client& client, std::vector<library::Game> games, std::string dbPath = "", std::string backupDir = "");
 
     /// Advances the work a little. Cheap to call every frame.
     void step();
@@ -110,6 +116,7 @@ private:
     http::Client& client_;
     std::vector<library::Game> games_;
     std::string dbPath_;
+    std::string backupDir_;
     std::map<std::string, Written> db_;
     std::map<std::string, std::string> links_;  ///< Link blob id -> the image it points to (a blob id fixes its content).
     std::vector<library::Platform> platforms_;

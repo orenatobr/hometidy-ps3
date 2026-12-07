@@ -47,6 +47,9 @@ private:
     // lifecycle
     void load();
     void scanGames();
+    int ntfsGames() const;
+    /// Where the app keeps its own copy of an NTFS game's cover (see tasks::rememberCover).
+    std::string masterCover(const library::Game& g) const;
     // screens: update + draw
     void updateHome(const platform::Input& in);
     void drawHome();
@@ -117,7 +120,7 @@ private:
     // covers
     std::unique_ptr<http::Client> http_;
     std::unique_ptr<coversync::Sync> sync_;
-    int iconsLinked_ = 0;          ///< Game list icons linked after the last cover update.
+    int iconsLinked_ = 0;          ///< Game list icons linked by the last linkIcons().
     bool iconsFailed_ = false;     ///< The game list could not be updated.
     // message / toast
     std::string msgTitle_, msgBody_;

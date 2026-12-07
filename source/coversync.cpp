@@ -8,6 +8,7 @@
 #include "fsx.h"
 #include "isoinfo.h"
 #include "sha1.h"
+#include "tasks.h"
 
 namespace coversync {
 namespace {
@@ -20,8 +21,8 @@ constexpr int kMaxHops = 3;
 
 }  // namespace
 
-Sync::Sync(http::Client& client, std::vector<library::Game> games, std::string dbPath)
-    : client_(client), games_(std::move(games)), dbPath_(std::move(dbPath)) {
+Sync::Sync(http::Client& client, std::vector<library::Game> games, std::string dbPath, std::string backupDir)
+    : client_(client), games_(std::move(games)), dbPath_(std::move(dbPath)), backupDir_(std::move(backupDir)) {
     for (const library::Platform p : {library::Platform::Ps3, library::Platform::Ps2, library::Platform::Psx}) {
         if (std::any_of(games_.begin(), games_.end(), [&](const library::Game& g) { return g.platform == p; })) platforms_.push_back(p);
     }
@@ -175,7 +176,7 @@ void Sync::nextGame() {
         return;
     }
     game_ = &games_[queue_[queuePos_++]];
-    target_ = game_->dir + "/" + game_->name + ".png";
+    target_ = game_->cover.empty() ? game_->dir + "/" + game_->name + ".png" : game_->cover;
     progress_.file = game_->name + ".png";
     progress_.phase = Phase::Checking;
     progress_.bytes = 0;
@@ -190,11 +191,15 @@ void Sync::nextGame() {
 
     if (const covers::Remote* r = covers::find(index_, game_->name)) return tryRemote(*r);
     if (game_->platform == library::Platform::Ps3) {  // the repository has few PS3 covers: ask the fallback server
-        titleId_ = isoinfo::ps3TitleId(game_->dir + "/" + game_->file);
+        titleId_ = game_->ntfs ? isoinfo::sfoTitleId(game_->sfo) : isoinfo::ps3TitleId(game_->dir + "/" + game_->file);
         if (!titleId_.empty()) {
             regions_ = covers::gametdbRegions(titleId_);
             return startFallback();
         }
+    }
+    if (game_->ntfs && !localSha_.empty() && !tasks::isDiscIcon(game_->image)) {  // no id: keep what is there
+        ++progress_.counts.same;
+        return finishGame();
     }
     afterFallbackMiss();
 }
@@ -297,14 +302,25 @@ void Sync::store(const std::vector<std::uint8_t>& framed, const std::string& rem
         ++progress_.counts.same;
         return finishGame();
     }
-    const std::string written = sha1::gitBlob(framed);
+    std::vector<std::uint8_t> out = framed;
+    if (game_->ntfs && !localSha_.empty() && tasks::coverState(game_->image) == tasks::CoverState::Marked) {
+        badge::Image img;
+        if (!badge::decode(framed, img)) return failGame("not a usable image");
+        badge::apply(img);
+        if (!badge::encode(img, badge::Format::Png, out)) return failGame("could not keep the completed mark");
+        if (!backupDir_.empty()) {
+            fsx::makeDirs(backupDir_ + "/covers");
+            if (!fsx::writeBytes(tasks::coverBackupPath(target_, backupDir_), framed)) return failGame("could not save the unmarked cover");
+        }
+    }
+    const std::string written = sha1::gitBlob(out);
     if (!localSha_.empty() && localSha_ == written) {  // the cover on the console is already this one
         if (!remoteSha.empty()) db_[target_] = {remoteSha, written};
         ++progress_.counts.same;
         return finishGame();
     }
     const std::string part = target_ + ".part";
-    if (!fsx::writeBytes(part, framed) || !fsx::renameFile(part, target_)) {
+    if (!fsx::writeBytes(part, out) || !fsx::renameFile(part, target_)) {
         fsx::removeFile(part);
         return failGame("could not write the file");
     }
@@ -381,7 +397,14 @@ void Sync::pollFallback() {
     if (client_.status() != 200) return failGame("HTTP " + std::to_string(client_.status()));
     const std::vector<std::uint8_t> body = client_.take();
     std::vector<std::uint8_t> framed;
-    if (!frame::fit(body, frame::kSize, framed)) return failGame("not a usable image");
+    if (!frame::fit(body, frame::kSize, framed)) {
+        // Some TheGamesDB thumbnails are progressive JPEGs stb cannot read; the "medium" rendition of the same art is.
+        // ponytail: such a game fetches its small thumbnail again on every run; record the size that worked if it grows.
+        const auto thumb = searchedUrl_.find("/images/thumb/");
+        if (thumb == std::string::npos) return failGame("not a usable image");
+        searchedUrl_.replace(thumb, 14, "/images/medium/");
+        return startFallback();
+    }
     store(framed, validator_, true);
 }
 

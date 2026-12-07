@@ -29,6 +29,8 @@ Env init() {
     env.roots = {{g_root + "/dev_hdd0/PS3ISO", library::Platform::Ps3},
                  {g_root + "/dev_hdd0/PS2ISO", library::Platform::Ps2},
                  {g_root + "/dev_hdd0/PSXISO", library::Platform::Psx}};
+    env.wmtmpDir = g_root + "/dev_hdd0/tmp/wmtmp";
+    env.deviceRoot = g_root;
     env.storageOk = fsx::isDir(g_root + "/dev_hdd0");
     env.circleConfirms = std::getenv("HOMETIDY_CIRCLE") != nullptr;
     fsx::makeDirs(env.appDir);

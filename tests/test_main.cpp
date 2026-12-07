@@ -1236,6 +1236,24 @@ static void testTgdbSearch() {
     runSync(again);
     CHECK_EQ(again.progress().counts.same, 1);
     for (const std::string& r : fake.requested) CHECK(r.rfind("HEAD ", 0) == 0 || r.find("thegamesdb.net/search") != std::string::npos || r.find("api.github.com") != std::string::npos);
+
+    // some thumbnails of the site are progressive JPEGs the decoder rejects: the larger rendition is used then
+    fake.routes["https://cdn.thegamesdb.net/images/thumb/boxart/front/12670-1.jpg"] = {200, bytesOf("\xFF\xD8\xFF broken"), false};
+    fake.routes["https://cdn.thegamesdb.net/images/medium/boxart/front/12670-1.jpg"] = {200, imageBytes(720, 827, badge::Format::Jpeg), false};
+    CHECK(fsx::removeFile(dir + "/Sorcery (USA).png"));
+    coversync::Sync bigger(fake, {gameAt(dir, "Sorcery (USA)", library::Platform::Ps3)}, db);
+    runSync(bigger);
+    CHECK_EQ(bigger.progress().counts.added, 1);
+    CHECK_EQ(bigger.progress().counts.failed, 0);
+    CHECK(framed(dir + "/Sorcery (USA).png"));
+
+    // and when that one is broken too, the game is reported as failed, once
+    fake.routes["https://cdn.thegamesdb.net/images/medium/boxart/front/12670-1.jpg"] = {200, bytesOf("\xFF\xD8\xFF broken"), false};
+    CHECK(fsx::removeFile(dir + "/Sorcery (USA).png"));
+    coversync::Sync neither(fake, {gameAt(dir, "Sorcery (USA)", library::Platform::Ps3)}, root + "/none.db");
+    runSync(neither);
+    CHECK(neither.done());
+    CHECK_EQ(neither.progress().counts.failed, 1);
 }
 
 // The console checks every server certificate against data/cacert.bin. cdn.thegamesdb.net is signed through
@@ -1561,6 +1579,268 @@ static void testCoversScreen() {
     CHECK(app.screen() == App::Screen::Home);
 }
 
+// ------------------------------------------------------ NTFS external drive --
+// webMAN mounts an NTFS drive with its own driver, so the app cannot open it. What it can read is on the internal
+// disk: one stub per game in wmtmp ("<name>.ntfs[PS3ISO]", or "<name>.iso.ntfs[PS3ISO]"), and the cover webMAN shows
+// is the image next to the stub. The names below are shaped like the ones read from the owner's console.
+
+static library::Game gameNamed(const std::vector<library::Game>& games, const std::string& name) {
+    for (const auto& g : games) {
+        if (g.name == name) return g;
+    }
+    return {};
+}
+
+static void testNtfsLibrary() {
+    const std::string root = tempDir("ntfslib");
+    const std::string iso = root + "/PS3ISO", wm = root + "/wmtmp";
+    fsx::makeDirs(iso);
+    fsx::makeDirs(wm);
+    touch(iso + "/Internal (USA).iso");
+    touch(iso + "/Moved (USA).png");  // the cover left behind when the game moved to the external drive
+    touch(wm + "/Moved (USA).ntfs[PS3ISO]");
+    touch(wm + "/Ascension (USA).iso.ntfs[PS3ISO]");
+    touch(wm + "/Ascension (USA).iso.PNG");
+    touch(wm + "/Ascension (USA).PNG");
+    touch(wm + "/Ascension (USA).SFO");
+    touch(wm + "/[Sub] Boxed (USA).ntfs[PSXISO]");
+    touch(wm + "/Internal (USA).ntfs[PS3ISO]");  // also on the internal disk: webMAN hides the external one
+    touch(wm + "/Movie.ntfs[DVDISO]");
+    touch(wm + "/Disc (Track 02).ntfs[PSXISO]");
+    touch(wm + "/slist.bin");
+
+    CHECK_EQ(library::stubName("Moved (USA).ntfs[PS3ISO]"), std::string("Moved (USA)"));
+    CHECK_EQ(library::stubName("Ascension (USA).iso.ntfs[PS3ISO]"), std::string("Ascension (USA)"));
+    CHECK_EQ(library::stubName("[Sub] Boxed (USA).ntfs[PSXISO]"), std::string("Boxed (USA)"));
+    CHECK_EQ(library::stubName("Moved (USA).iso"), std::string(""));
+
+    const auto games = library::scan({{iso, library::Platform::Ps3}}, wm);
+    CHECK_EQ(games.size(), size_t(4));  // Internal, Moved, Ascension, Boxed
+
+    const library::Game internal = gameNamed(games, "Internal (USA)");
+    CHECK(!internal.ntfs);
+    CHECK_EQ(internal.cover, iso + "/Internal (USA).png");
+
+    const library::Game moved = gameNamed(games, "Moved (USA)");
+    CHECK(moved.ntfs && moved.platform == library::Platform::Ps3);
+    CHECK_EQ(moved.image, std::string(""));
+    // upper case: on mounting a game webMAN writes the disc icon to "<name>.PNG" only when there is none
+    CHECK_EQ(moved.cover, wm + "/Moved (USA).PNG");
+    CHECK_EQ(moved.kept, iso + "/Moved (USA).png");
+    CHECK_EQ(moved.sfo, std::string(""));
+
+    const library::Game asc = gameNamed(games, "Ascension (USA)");
+    CHECK_EQ(asc.title, std::string("Ascension"));
+    CHECK_EQ(asc.image, wm + "/Ascension (USA).iso.PNG");  // the file webMAN looks at for this stub
+    CHECK_EQ(asc.cover, asc.image);                          // written over, so nothing hides the new cover
+    CHECK_EQ(asc.sfo, wm + "/Ascension (USA).SFO");
+
+    CHECK(gameNamed(games, "Boxed (USA)").platform == library::Platform::Psx);
+    CHECK_EQ(library::scan({{iso, library::Platform::Ps3}}).size(), size_t(1));  // no wmtmp: folders only
+}
+
+static void testNtfsAdopt() {
+    const std::string root = tempDir("adopt");
+    const std::string backup = root + "/backup", old = root + "/old.png", target = root + "/new.png";
+    const Bytes plain = imageBytes(160, 160), icon0 = imageBytes(320, 176);
+
+    // the old cover was marked by the app, so its original is saved
+    fsx::writeBytes(old, plain);
+    CHECK(tasks::markCover(old, backup).status == tasks::Status::Ok);
+    Bytes marked;
+    CHECK(fsx::readBytes(old, marked));
+
+    CHECK(tasks::adoptCover(old, target, backup).status == tasks::Status::Ok);  // nothing there yet
+    Bytes now;
+    CHECK(fsx::readBytes(target, now) && now == marked);
+    CHECK(tasks::adoptCover(old, target, backup).status == tasks::Status::NothingToDo);
+    CHECK(tasks::unmarkCover(target, backup).status == tasks::Status::Ok);
+    CHECK(fsx::readBytes(target, now) && now == plain);  // exact original, carried over with the mark
+    CHECK(tasks::adoptCover(old, target, backup).status == tasks::Status::NothingToDo);  // an unmark stays
+
+    fsx::writeBytes(target, icon0);  // webMAN's disc icon is not a cover anybody chose
+    CHECK(tasks::isDiscIcon(target));
+    CHECK(tasks::adoptCover(old, target, backup).status == tasks::Status::Ok);
+    CHECK(tasks::coverState(target) == tasks::CoverState::Marked);
+
+    const Bytes markedIcon = imageBytes(320, 176, badge::Format::Png, true);
+    fsx::writeBytes(target, markedIcon);  // marked by the user: keep it
+    CHECK(tasks::adoptCover(old, target, backup).status == tasks::Status::NothingToDo);
+    CHECK(fsx::readBytes(target, now) && now == markedIcon);
+
+    touch(root + "/junk.png", "not an image");
+    CHECK(tasks::adoptCover(root + "/junk.png", root + "/other.png", backup).status == tasks::Status::Unsupported);
+    CHECK(!fsx::exists(root + "/other.png"));
+
+    // the copy the app keeps of an NTFS cover, to put back when webMAN writes the disc icon over it
+    const std::string cover = root + "/cover.PNG", master = root + "/ntfs/PS3_Game.png";
+    fsx::writeBytes(cover, icon0);
+    CHECK(tasks::rememberCover(cover, master, backup).status == tasks::Status::NothingToDo);  // nothing worth keeping
+    CHECK(!fsx::exists(master));
+    fsx::writeBytes(cover, plain);
+    CHECK(tasks::markCover(cover, backup).status == tasks::Status::Ok);
+    CHECK(tasks::rememberCover(cover, master, backup).status == tasks::Status::Ok);
+    CHECK(tasks::rememberCover(cover, master, backup).status == tasks::Status::NothingToDo);
+    CHECK(fsx::removeFile(tasks::coverBackupPath(cover, backup)));  // as if the stub changed its name
+    const std::string renamed = root + "/cover.iso.PNG";
+    CHECK(tasks::adoptCover(master, renamed, backup).status == tasks::Status::Ok);
+    CHECK(tasks::coverState(renamed) == tasks::CoverState::Marked);
+    CHECK(tasks::unmarkCover(renamed, backup).status == tasks::Status::Ok);
+    CHECK(fsx::readBytes(renamed, now) && now == plain);
+}
+
+static std::string ntfsEntry(const std::string& key, const std::string& title, const std::string& encodedStub) {
+    return "<T key=\"" + key + "\" include=\"inc\"><P key=\"icon\"><>/dev_hdd0/tmp/wm_icons/icon_wm_ps3.png</></P><P key=\"title\"><>" +
+           title + "</></P><P key=\"module_action\"><>/mount_ps3/dev_hdd0/tmp/wmtmp/" + encodedStub +
+           "</></P><P key=\"info\"><>ntfs0/PS3ISO</></P></T>";
+}
+
+static std::string ntfsXml(const std::string& defs, const std::vector<std::string>& order) {
+    std::string x = "<X><V id=\"seg_wm_ps3_items\"><A>" + defs + "</A><I>";
+    for (const auto& k : order) x += tag(k);
+    return x + "</I></V></X>";
+}
+
+// With "PARAM.SFO" on in webMAN, an NTFS game can carry the title from the disc; the file name is what the series
+// table knows, and what the internal games are sorted by.
+static void testNtfsSort() {
+    const std::string xml = ntfsXml(
+        ntfsEntry("0001", "Zeta Title From Disc\xE2\x84\xA2", "Alpha+Protocol+(USA).ntfs[PS3ISO]") +
+            entry("0002", "Folklore (USA)", "Folklore (USA)") +
+            ntfsEntry("0003", "AAA Disc Title", "Resistance+3+(USA).iso.ntfs%5BPS3ISO%5D"),
+        {"0003", "0002", "0001"});
+    const auto plan = tasks::planSort(xml, rules());
+    CHECK(plan.has_value());
+    if (!plan) return;
+    const auto sorted = mygames::List::parse(plan->sorted);
+    CHECK(sorted.has_value());
+    if (!sorted) return;
+    CHECK_EQ(sorted->segments()[0].games[0].key, std::string("0001"));  // Alpha Protocol
+    CHECK_EQ(sorted->segments()[0].games[1].key, std::string("0002"));  // Folklore
+    CHECK_EQ(sorted->segments()[0].games[2].key, std::string("0003"));  // Resistance 3
+    CHECK_EQ(plan->segments[0].rows[0].name, std::string("Zeta Title From Disc\xE2\x84\xA2"));  // shown as the XMB shows it
+}
+
+static void testNtfsSync() {
+    const std::string root = tempDir("ntfssync");
+    const std::string wm = root + "/wmtmp", db = root + "/covers.db", backup = root + "/backup";
+    fsx::makeDirs(wm);
+    const Bytes box = imageBytes(400, 600), disc = imageBytes(320, 176), own = imageBytes(160, 160);
+
+    touch(wm + "/With Id (USA).ntfs[PS3ISO]");  // title id from the SFO webMAN extracted, not from the disc
+    fsx::writeBytes(wm + "/With Id (USA).SFO", sfoWith("TITLE_ID", "BLUS55555"));
+    touch(wm + "/Own Cover (USA).ntfs[PS3ISO]");  // no id and not in the repository: nothing better to offer
+    fsx::writeBytes(wm + "/Own Cover (USA).png", own);
+    touch(wm + "/Done (USA).iso.ntfs[PS3ISO]");  // marked on the disc icon, then covers updated
+    fsx::writeBytes(wm + "/Done (USA).iso.PNG", imageBytes(320, 176, badge::Format::Png, true));
+    touch(wm + "/Fresh (USA).ntfs[PS3ISO]");
+    touch(wm + "/Icon Only (USA).ntfs[PS3ISO]");  // the disc icon is not a cover: still searched for
+    fsx::writeBytes(wm + "/Icon Only (USA).PNG", disc);
+
+    const covers::Source& s3 = covers::sourceFor(library::Platform::Ps3);
+    FakeClient fake;
+    fake.routes[covers::treeUrl(s3, "master")] = FakeClient::Route{200, bytesOf(kRootTree)};
+    fake.routes[covers::treeUrl(s3, "boxtree")] = FakeClient::Route{
+        200, bytesOf(folderTree({{"Done (USA).png", sha1::gitBlob(box)}, {"Fresh (USA).png", sha1::gitBlob(box)}}))};
+    fake.routes[covers::imageUrl(s3, "Done (USA)")] = FakeClient::Route{200, box};
+    fake.routes[covers::imageUrl(s3, "Fresh (USA)")] = FakeClient::Route{200, box};
+    fake.routes[covers::gametdbUrl("BLUS55555", "US")] = FakeClient::Route{200, box};
+
+    const auto games = library::scan({}, wm);
+    coversync::Sync sync(fake, games, db, backup);
+    runSync(sync);
+    const coversync::Counts c = sync.progress().counts;
+    CHECK_EQ(c.added, 2);     // With Id, Fresh
+    CHECK_EQ(c.replaced, 1);  // Done
+    CHECK_EQ(c.same, 1);      // Own Cover
+    CHECK_EQ(c.missing, 1);   // Icon Only: nothing online, searched by name
+    CHECK_EQ(c.failed, 0);
+    CHECK(framed(wm + "/With Id (USA).PNG"));
+    CHECK(framed(wm + "/Fresh (USA).PNG"));
+    Bytes now;
+    CHECK(fsx::readBytes(wm + "/Own Cover (USA).png", now) && now == own);
+    for (const std::string& url : fake.requested) CHECK(url.find("Own%20Cover") == std::string::npos);
+
+    // the mark follows the new picture, and removing it leaves the new picture
+    const std::string done = wm + "/Done (USA).iso.PNG";
+    CHECK(framed(done));
+    CHECK(tasks::coverState(done) == tasks::CoverState::Marked);
+    CHECK(tasks::unmarkCover(done, backup).status == tasks::Status::Ok);
+    CHECK(framed(done));
+    CHECK(tasks::coverState(done) == tasks::CoverState::Plain);
+    CHECK(tasks::markCover(done, backup).status == tasks::Status::Ok);
+
+    coversync::Sync again(fake, library::scan({}, wm), db, backup);
+    runSync(again);
+    CHECK_EQ(again.progress().counts.replaced, 0);
+    CHECK(tasks::coverState(done) == tasks::CoverState::Marked);
+}
+
+static void testNtfsApp() {
+    const std::string root = tempDir("ntfsapp");
+    const std::string hdd = root + "/dev_hdd0", wm = hdd + "/tmp/wmtmp";
+    fsx::makeDirs(hdd + "/xmlhost/game_plugin");
+    fsx::makeDirs(hdd + "/PS3ISO");
+    fsx::makeDirs(wm);
+    touch(wm + "/Moved (USA).ntfs[PS3ISO]");
+    const Bytes old = imageBytes(160, 160, badge::Format::Png, true);
+    fsx::writeBytes(hdd + "/PS3ISO/Moved (USA).png", old);
+    const std::string xml = ntfsXml(ntfsEntry("0001", "Moved (USA)", "Moved+(USA).ntfs[PS3ISO]"), {"0001"});
+    touch(hdd + "/xmlhost/game_plugin/mygames.xml", xml);
+
+    platform::Env env;
+    env.appDir = hdd + "/hometidy";
+    env.xmlPath = hdd + "/xmlhost/game_plugin/mygames.xml";
+    env.roots = {{hdd + "/PS3ISO", library::Platform::Ps3}};
+    env.wmtmpDir = wm;
+    env.deviceRoot = root;
+    env.storageOk = true;
+    gfx::Canvas canvas(1280, 720, loadFont(false), loadFont(true));
+    App app(canvas, env);
+    for (int i = 0; i < 6; ++i) {
+        app.update({});
+        app.draw();
+    }
+    Bytes now;
+    CHECK(fsx::readBytes(wm + "/Moved (USA).PNG", now) && now == old);  // the cover and its mark came along
+    std::string text;
+    CHECK(fsx::readFile(env.xmlPath, text) && text == xml);  // opening the app does not write the game list
+
+    app.update(press('r'));
+    app.update(press('A'));
+    CHECK(app.screen() == App::Screen::Mark);
+    app.draw();
+    app.draw();
+    app.update(press('A'));  // unmark: the list now points at the cover instead of the placeholder
+    app.draw();
+    CHECK(tasks::coverState(wm + "/Moved (USA).PNG") == tasks::CoverState::Plain);
+    CHECK(fsx::readFile(env.xmlPath, text));
+    CHECK(text.find("<P key=\"icon\"><>/dev_hdd0/tmp/wmtmp/Moved (USA).PNG</>") != std::string::npos);
+
+    // marked again, then webMAN rescans the drive and writes the disc icon over the cover: the next start repairs it
+    app.update(press('A'));
+    CHECK(tasks::coverState(wm + "/Moved (USA).PNG") == tasks::CoverState::Marked);
+    fsx::writeBytes(wm + "/Moved (USA).PNG", imageBytes(320, 176));
+    CHECK(fsx::removeFile(hdd + "/PS3ISO/Moved (USA).png"));  // not even the old cover is left
+    App restarted(canvas, env);
+    for (int i = 0; i < 6; ++i) restarted.update({});
+    CHECK(tasks::coverState(wm + "/Moved (USA).PNG") == tasks::CoverState::Marked);
+    CHECK(!tasks::isDiscIcon(wm + "/Moved (USA).PNG"));
+
+    // an unmark is remembered too
+    restarted.update(press('r'));
+    restarted.update(press('A'));
+    restarted.draw();
+    restarted.draw();
+    restarted.update(press('A'));
+    CHECK(tasks::coverState(wm + "/Moved (USA).PNG") == tasks::CoverState::Plain);
+    fsx::writeBytes(wm + "/Moved (USA).PNG", imageBytes(320, 176));
+    App third(canvas, env);
+    for (int i = 0; i < 6; ++i) third.update({});
+    CHECK(tasks::coverState(wm + "/Moved (USA).PNG") == tasks::CoverState::Plain);
+    CHECK(!tasks::isDiscIcon(wm + "/Moved (USA).PNG"));
+}
+
 int main() {
     testNormalize();
     testCleanTitle();
@@ -1592,6 +1872,11 @@ int main() {
     testGfx();
     testApp();
     testCoversScreen();
+    testNtfsLibrary();
+    testNtfsAdopt();
+    testNtfsSort();
+    testNtfsSync();
+    testNtfsApp();
     if (g_failed) {
         std::printf("%d check(s) failed\n", g_failed);
         return 1;
