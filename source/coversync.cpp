@@ -369,7 +369,10 @@ void Sync::store(const std::vector<std::uint8_t>& framed, const std::string& rem
         return finishGame();
     }
     std::vector<std::uint8_t> out = framed;
-    if (game_->ntfs && !localSha_.empty() && tasks::coverState(game_->image) == tasks::CoverState::Marked) {
+    // The mark is the user's: it follows the picture from the cover that held it, here or left in wmtmp by the drive.
+    const std::string& markedBy = game_->ntfs ? game_->image : game_->stale;
+    const bool hadCover = game_->ntfs ? !localSha_.empty() : localSha_.empty() && !game_->stale.empty();
+    if (hadCover && tasks::coverState(markedBy) == tasks::CoverState::Marked) {
         badge::Image img;
         if (!badge::decode(framed, img)) return failGame("not a usable image");
         badge::apply(img);

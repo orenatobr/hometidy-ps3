@@ -1998,6 +1998,35 @@ static void testNtfsSyncByName() {
     CHECK_EQ(cut.progress().counts.failed, 0);
 }
 
+// A game that came back from the NTFS drive to the internal disk has no cover there, but the completed mark the user
+// set is still on the cover left in wmtmp: the new cover gets it. An unmarked leftover (the disc icon) changes nothing.
+static void testMarkFollowsGameBackToInternal() {
+    const std::string root = tempDir("markback");
+    const std::string ps3 = root + "/PS3ISO", wm = root + "/wmtmp", db = root + "/covers.db", backup = root + "/backup";
+    fsx::makeDirs(ps3);
+    fsx::makeDirs(wm);
+    const Bytes box = imageBytes(400, 600);
+    touch(ps3 + "/Done Back (USA).iso");
+    touch(ps3 + "/Plain Back (USA).iso");
+    fsx::writeBytes(wm + "/Done Back (USA).iso.PNG", imageBytes(160, 160, badge::Format::Png, true));
+    fsx::writeBytes(wm + "/Plain Back (USA).PNG", imageBytes(320, 176));
+
+    const covers::Source& s3 = covers::sourceFor(library::Platform::Ps3);
+    FakeClient fake;
+    fake.routes[covers::treeUrl(s3, "master")] = FakeClient::Route{200, bytesOf(kRootTree)};
+    fake.routes[covers::treeUrl(s3, "boxtree")] = FakeClient::Route{
+        200, bytesOf(folderTree({{"Done Back (USA).png", sha1::gitBlob(box)}, {"Plain Back (USA).png", sha1::gitBlob(box)}}))};
+    fake.routes[covers::imageUrl(s3, "Done Back (USA)")] = FakeClient::Route{200, box};
+    fake.routes[covers::imageUrl(s3, "Plain Back (USA)")] = FakeClient::Route{200, box};
+
+    coversync::Sync sync(fake, library::scan({{ps3, library::Platform::Ps3}}, wm), db, backup);
+    runSync(sync);
+    CHECK_EQ(sync.progress().counts.added, 2);
+    CHECK(framed(ps3 + "/Done Back (USA).png"));
+    CHECK(tasks::coverState(ps3 + "/Done Back (USA).png") == tasks::CoverState::Marked);
+    CHECK(tasks::coverState(ps3 + "/Plain Back (USA).png") == tasks::CoverState::Plain);
+}
+
 static void testNtfsApp() {
     const std::string root = tempDir("ntfsapp");
     const std::string hdd = root + "/dev_hdd0", wm = hdd + "/tmp/wmtmp";
@@ -2102,6 +2131,7 @@ int main() {
     testNtfsSync();
     testTitleListNames();
     testNtfsSyncByName();
+    testMarkFollowsGameBackToInternal();
     testNtfsApp();
     if (g_failed) {
         std::printf("%d check(s) failed\n", g_failed);

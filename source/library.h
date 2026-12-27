@@ -28,6 +28,9 @@ struct Game {
     bool ntfs = false;
     std::string sfo;     ///< PARAM.SFO webMAN extracted for it, empty when there is none.
     std::string kept;    ///< Cover left in an ISO folder from before the game moved to the drive.
+    /// Cover left in wmtmp from before the game moved back to an ISO folder (a game with no cover of its own there);
+    /// it may carry the completed mark the user set.
+    std::string stale;
 };
 
 /// Short label ("PS3", "PS2", "PS1").
