@@ -140,7 +140,18 @@ std::vector<Game> scan(const std::vector<Root>& roots, const std::string& wmtmp)
             games.push_back(std::move(g));
         }
     }
-    if (!wmtmp.empty()) scanStubs(roots, wmtmp, games);
+    if (!wmtmp.empty()) {
+        const std::vector<std::string> tmp = fsx::listDir(wmtmp);
+        const std::set<std::string> have(tmp.begin(), tmp.end());
+        for (Game& g : games) {
+            for (const std::string& stem : {g.name + ".iso", g.name}) {
+                for (const char* ext : {".PNG", ".png"}) {
+                    if (g.image.empty() && g.stale.empty() && have.count(stem + ext)) g.stale = wmtmp + "/" + stem + ext;
+                }
+            }
+        }
+        scanStubs(roots, wmtmp, games);
+    }
     return games;
 }
 
