@@ -272,8 +272,8 @@ static void checkOrder(const std::string& list, const std::vector<std::string>& 
 static void testFranchiseOrder() {
     CHECK(libraryTitles().size() > 300);
     checkOrder("ps2", {"Grand Theft Auto III", "Grand Theft Auto - Vice City", "Grand Theft Auto - San Andreas"});
-    checkOrder("ps2", {"Onimusha - Warlords", "Onimusha 2", "Onimusha 3", "Onimusha - Blade Warriors", "Onimusha - Dawn of Dreams"});
-    checkOrder("ps2", {"Ys V", "Ys - The Ark of Napishtim"});
+    checkOrder("ps2", {"Onimusha - Warlords", "Onimusha 2", "Onimusha - Blade Warriors", "Onimusha 3", "Onimusha - Dawn of Dreams"});
+    checkOrder("ps2", {"Ys - The Ark of Napishtim", "Ys V"});
     checkOrder("ps2", {"Suikoden III", "Suikoden IV", "Suikoden V"});
     checkOrder("ps2", {"Yakuza (USA)", "Yakuza 2"});
     checkOrder("ps2", {"Shin Megami Tensei - Nocturne", "Shin Megami Tensei - Persona 3", "Shin Megami Tensei - Persona 4"});

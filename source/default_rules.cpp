@@ -83,7 +83,7 @@ kingdom hearts hd 2 5           | kingdom hearts | 2014-12
 kingdom hearts ii               | kingdom hearts | 2006-03
 kingdom hearts                  | kingdom hearts | 2002-09
 tales of destiny 2              | tales of | 2002-11
-tales of destiny ii             | tales of | 2001-12
+tales of destiny ii             | tales of | 2001-09
 tales of destiny directors cut  | tales of | 2006-11
 tales of destiny                | tales of | 1997-12
 tales of eternia                | tales of | 2000-12
@@ -108,18 +108,18 @@ wild arms 3                     | wild arms | 2002-04
 shadow hearts from the new world | shadow hearts | 2005-10
 shadow hearts covenant          | shadow hearts | 2004-02
 shadow hearts                   | shadow hearts | 2001-07
-suikoden v                      | suikoden | 2006-02
-suikoden iv                     | suikoden | 2005-08
-suikoden iii                    | suikoden | 2002-11
-suikoden ii                     | suikoden | 1998-12
+suikoden v                      | suikoden | 2006-03
+suikoden iv                     | suikoden | 2005-01
+suikoden iii                    | suikoden | 2002-10
+suikoden ii                     | suikoden | 1999-09
 suikoden                        | suikoden | 1996-12
 grandia xtreme                  | grandia | 2002-08
 grandia iii                     | grandia | 2007-02
 grandia 3                       | grandia | 2007-02
 grandia ii                      | grandia | 2000-12
 grandia                         | grandia | 1999-06
-ys the ark of napishtim         | ys | 2006-02
-ys v                            | ys | 2006-01
+ys the ark of napishtim         | ys | 2005-02
+ys v                            | ys | 2006-03
 ni no kuni                      | ni no kuni | 2013-01
 white knight chronicles ii      | white knight chronicles | 2011-02
 white knight chronicles         | white knight chronicles | 2010-02
@@ -147,10 +147,10 @@ dino crisis 2                   | dino crisis | 2000-09
 dino crisis                     | dino crisis | 1999-07
 onimusha dawn of dreams         | onimusha | 2006-03
 onimusha blade warriors         | onimusha | 2004-03
-onimusha warlords               | onimusha | 2001-01
-onimusha 3                      | onimusha | 2004-02
-onimusha 2                      | onimusha | 2002-03
-onimusha                        | onimusha | 2001-01
+onimusha warlords               | onimusha | 2001-03
+onimusha 3                      | onimusha | 2004-04
+onimusha 2                      | onimusha | 2002-08
+onimusha                        | onimusha | 2001-03
 devil may cry hd collection     | devil may cry | 2012-03
 devil may cry 4                 | devil may cry | 2008-02
 devil may cry 3                 | devil may cry | 2005-02
@@ -163,10 +163,10 @@ ultra street fighter iv         | street fighter | 2014-06
 viewtiful joe 2                 | viewtiful joe | 2004-11
 viewtiful joe                   | viewtiful joe | 2003-06
 mega man x8                     | mega man x | 2004-12
-mega man x7                     | mega man x | 2004-01
-mega man x6                     | mega man x | 2001-11
-mega man x5                     | mega man x | 2000-11
-mega man x4                     | mega man x | 1997-10
+mega man x7                     | mega man x | 2003-10
+mega man x6                     | mega man x | 2001-12
+mega man x5                     | mega man x | 2001-01
+mega man x4                     | mega man x | 1997-09
 mega man 8                      | mega man | 1997-01
 mega man legends 2              | mega man legends | 2000-10
 mega man legends                | mega man legends | 1998-12
@@ -256,7 +256,7 @@ dragons dogma                   | dragons dogma | 2012-05
 legend of heroes trails of cold steel ii | legend of heroes | 2016-09
 legend of heroes trails of cold steel    | legend of heroes | 2015-12
 shin megami tensei persona 4    | shin megami tensei | 2008-12
-shin megami tensei persona 3    | shin megami tensei | 2007-07
+shin megami tensei persona 3    | shin megami tensei | 2007-08
 shin megami tensei nocturne     | shin megami tensei | 2004-10
 elder scrolls v skyrim          | elder scrolls | 2011-11
 elder scrolls iv oblivion       | elder scrolls | 2007-03
