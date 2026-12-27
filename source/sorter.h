@@ -25,7 +25,8 @@ std::string normalize(const std::string& text);
 
 /// Removes the release tags dump names carry: "(USA) (En,Fr) (v02.00) [!]".
 ///
-/// A "(Disc 2)" group is kept because it tells discs of one game apart.
+/// A "(Disc 2)" group is kept because it tells discs of one game apart. A trailing article, as Redump writes it
+/// ("Evil Within, The"), goes back to the front ("The Evil Within").
 ///
 /// Args:
 ///     title: Raw title or file name without extension.

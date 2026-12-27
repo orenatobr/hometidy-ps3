@@ -126,6 +126,20 @@ int takeDisc(std::string& cleaned) {
     return disc;
 }
 
+// Redump writes the article last ("Evil Within, The - Subtitle", "Legend of Dragoon, The (Disc 1)"): puts it back first.
+std::string articleFirst(const std::string& s) {
+    for (const char* article : {"The", "An", "A"}) {
+        const std::string tail = std::string(", ") + article;
+        for (auto at = s.find(tail); at != std::string::npos; at = s.find(tail, at + 1)) {
+            const std::size_t end = at + tail.size();
+            const bool titleEnds = end == s.size() || s[end] == ':' || s.compare(end, 3, " - ") == 0 || s.compare(end, 2, " (") == 0;
+            if (!titleEnds) continue;  // ", Theodore", "Hello, A Bug's Life"
+            return std::string(article) + " " + s.substr(0, at) + s.substr(end);
+        }
+    }
+    return s;
+}
+
 }  // namespace
 
 std::string normalize(const std::string& text) {
@@ -195,7 +209,7 @@ std::string cleanTitle(const std::string& title) {
         space = false;
         squeezed += c;
     }
-    return squeezed.empty() ? trim(title) : squeezed;
+    return squeezed.empty() ? trim(title) : articleFirst(squeezed);
 }
 
 std::string prettyTitle(const std::string& title) {
@@ -239,15 +253,8 @@ Key makeKey(const std::string& displayName, const std::vector<Rule>& rules) {
     k.name = normalize(cleaned);
     k.series = k.name;
 
-    for (const Rule& r : rules) {
-        if (containsWords(k.name, r.pattern)) {
-            k.series = r.series;
-            k.date = r.date;
-            return k;
-        }
-    }
-
-    // Unlisted title: group by the head ("Resistance: Fall of Man" -> "resistance") and read a trailing number.
+    // The head ("Resistance: Fall of Man" -> "resistance") groups a title that no rule knows, and its trailing number
+    // ("Resistance 2" -> 2) tells sequels apart when the dates do not.
     std::string head = cleaned;
     for (const char* sep : {":", " - "}) {
         const auto pos = head.find(sep);
@@ -262,6 +269,14 @@ Key makeKey(const std::string& displayName, const std::vector<Rule>& rules) {
         if (n > 0) {
             k.ordinal = n;
             w.pop_back();
+        }
+    }
+
+    for (const Rule& r : rules) {
+        if (containsWords(k.name, r.pattern)) {
+            k.series = r.series;
+            k.date = r.date;
+            return k;
         }
     }
     if (!w.empty()) k.series = join(w, w.size());

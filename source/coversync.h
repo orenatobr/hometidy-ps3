@@ -2,7 +2,9 @@
 //
 // For each game the repository image is looked up by the game name; for a PS3 game the repository does not
 // have, the cover comes from the fallback server (GameTDB) by the title id read from the disc image. A game
-// that has no cover anywhere else is looked for by name on TheGamesDB, the second fallback. A
+// that has no cover anywhere else is looked for by name on TheGamesDB, the second fallback. A PS3 game that
+// TheGamesDB does not know either is looked up by name in GameTDB's own list of titles (covers::titleIdsByName),
+// the third: it is how an NTFS game without an SFO gets a title id. A
 // download is shrunk to the frame the game list uses (frame.h) and written over the local cover.
 //
 // What is compared is the git blob id the repository lists for the image against the one recorded when the
@@ -14,7 +16,8 @@
 //
 // A game on an NTFS drive (library::Game::ntfs) differs in three ways. Its title id comes from the PARAM.SFO webMAN
 // extracted, because the disc image cannot be opened. Without that id, a cover it already has is kept when the
-// repository does not list the game by name, instead of being swapped for a guess. And a mark on its old cover
+// repository does not list the game by name, instead of being swapped for a guess (so the name lookups below only
+// run for a game with no cover or with just webMAN's disc icon). And a mark on its old cover
 // is drawn on the new one, since the old one is often just webMAN's disc icon.
 //
 // The sync is a state machine: call step() once per frame and draw progress().
@@ -59,6 +62,7 @@ struct Progress {
     Counts counts;
     int indexErrors = 0;    ///< Repositories that could not be read.
     std::string lastError;  ///< Last problem, for the log and the end screen.
+    std::vector<std::string> missing;  ///< Names of the games counted as `missing`, for the log.
     bool cancelled = false;
 };
 
@@ -81,7 +85,7 @@ public:
     const Progress& progress() const { return progress_; }
 
 private:
-    enum class Stage { Next, RootTree, FolderTree, Game, Link, Download, Search, FallbackHead, Fallback, End };
+    enum class Stage { Next, RootTree, FolderTree, Game, Link, Download, Search, TitleList, FallbackHead, Fallback, End };
     struct Written {
         std::string remote;  ///< Repository blob id the local cover was made from.
         std::string local;   ///< Blob id of the local file as written.
@@ -95,6 +99,12 @@ private:
     void pollLink();
     void pollDownload();
     void pollSearch();
+    void searchMiss();
+    void pollTitleList();
+    void startNames();
+    void useNameId();
+    void nextNameId();
+    void fallbackMiss();
     void pollFallbackHead();
     void pollFallback();
     void useLocalAsSource();
@@ -140,6 +150,14 @@ private:
     std::string searchedUrl_;      ///< Cover found by name on the second fallback server (empty: not asked or none).
     bool searched_ = false;        ///< The second fallback was already asked for this game.
     std::string validator_;        ///< What the fallback server says identifies the image now (ETag and size).
+
+    // third fallback: GameTDB's list of PS3 titles, fetched once and only when a game gets that far
+    covers::TitleList titles_;
+    bool titlesLoaded_ = false;
+    bool titlesFailed_ = false;    ///< The list could not be fetched: not asked again this round.
+    bool named_ = false;           ///< The lookup by name was started for this game.
+    std::vector<std::string> nameIds_;  ///< Title ids the name gave, best first.
+    std::size_t namePos_ = 0;
 };
 
 }  // namespace coversync
