@@ -96,6 +96,27 @@ std::string tgdbSearchUrl(library::Platform p, const std::string& gameName);
 /// (case and punctuation ignored); NTSC-U first, then PAL, then any region. Empty when there is none.
 std::string tgdbCoverUrl(const std::string& html, const std::string& gameName);
 
+/// Third fallback, for a PS3 game with no title id (an NTFS game webMAN extracted no SFO for) that neither the
+/// repository nor TheGamesDB has: GameTDB's own list of PS3 titles, one "ID = Title" line each, which turns the
+/// game's name into title ids and so into a GameTDB cover.
+std::string titleListUrl();
+
+/// GameTDB's PS3 titles by name key (see titleIdsByName).
+struct TitleList {
+    std::map<std::string, std::vector<std::string>> ids;  ///< Name key -> title ids, in the list's order.
+};
+
+/// Reads the list (CRLF or LF lines; the header and any line that is not "ID = Title" are skipped).
+TitleList parseTitleList(const std::string& text);
+
+/// Title ids of a game by name, best first, at most six. The name is a dump name ("Evil Within, The (USA)"): case,
+/// punctuation, "&" and the place of "The" do not matter, but the whole title must match. Among several ids
+/// the discs of the game's region come first, then the discs of other regions, then the downloads.
+/// A name with " + " or " / " is a compilation disc: when the title as written has no cover, the list is tried again with
+/// its first game ("Final Fantasy X + X-2 - HD Remaster" is listed as "Final Fantasy X"). Empty when the list
+/// has none.
+std::vector<std::string> titleIdsByName(const TitleList& list, const std::string& gameName);
+
 /// Address of an image on the raw file server.
 std::string imageUrl(const Source& s, const std::string& remoteName);
 

@@ -17,6 +17,7 @@ constexpr std::size_t kMaxIndexBytes = 16u * 1024 * 1024;  // the PS1 and PS2 fo
 constexpr std::size_t kMaxImageBytes = 8u * 1024 * 1024;
 constexpr std::size_t kMaxLinkBytes = 4096;
 constexpr std::size_t kMaxPageBytes = 1024u * 1024;  // a TheGamesDB search page is about 20 KB
+constexpr std::size_t kMaxListBytes = 4u * 1024 * 1024;  // GameTDB's PS3 title list is about 400 KB
 constexpr int kMaxHops = 3;
 
 }  // namespace
@@ -65,6 +66,7 @@ void Sync::step() {
         case Stage::Link: pollLink(); break;
         case Stage::Download: pollDownload(); break;
         case Stage::Search: pollSearch(); break;
+        case Stage::TitleList: pollTitleList(); break;
         case Stage::FallbackHead: pollFallbackHead(); break;
         case Stage::Fallback: pollFallback(); break;
         case Stage::End: finish(); break;
@@ -187,6 +189,9 @@ void Sync::nextGame() {
     regionPos_ = 0;
     searchedUrl_.clear();
     searched_ = false;
+    named_ = false;
+    nameIds_.clear();
+    namePos_ = 0;
     localSha_ = readLocal();
 
     if (const covers::Remote* r = covers::find(index_, game_->name)) return tryRemote(*r);
@@ -206,8 +211,8 @@ void Sync::nextGame() {
 
 void Sync::afterFallbackMiss() {
     if (const covers::Remote* r = covers::findLoose(index_, game_->name)) return tryRemote(*r);
-    if (searched_) return noCover();
-    searched_ = true;  // last resort: TheGamesDB by name
+    if (searched_) return searchMiss();
+    searched_ = true;  // TheGamesDB by name
     progress_.phase = Phase::Checking;
     client_.start(covers::tgdbSearchUrl(game_->platform, game_->name), kMaxPageBytes);
     stage_ = Stage::Search;
@@ -215,17 +220,78 @@ void Sync::afterFallbackMiss() {
 
 void Sync::noCover() {
     ++progress_.counts.missing;
+    progress_.missing.push_back(game_->name);
     finishGame();
 }
 
 void Sync::pollSearch() {
     const http::State st = client_.step();
     if (st == http::State::Running || st == http::State::Idle) return;
-    if (st == http::State::Failed || client_.status() != 200) return noCover();  // nothing found, not an error of the game
+    if (st == http::State::Failed || client_.status() != 200) return searchMiss();  // nothing found, not an error of the game
     const std::vector<std::uint8_t> body = client_.take();
     searchedUrl_ = covers::tgdbCoverUrl(std::string(body.begin(), body.end()), game_->name);
-    if (searchedUrl_.empty()) return noCover();
+    if (searchedUrl_.empty()) return searchMiss();
     startFallback();
+}
+
+// TheGamesDB has nothing for the game. Last resort for a PS3 game: GameTDB's list of titles, read once, gives the
+// title ids of the name (one list for every game that needs it).
+void Sync::searchMiss() {
+    searchedUrl_.clear();
+    if (named_ || titlesFailed_ || game_->platform != library::Platform::Ps3) return noCover();
+    named_ = true;
+    if (titlesLoaded_) return startNames();
+    progress_.file = "ps3tdb.txt";
+    progress_.phase = Phase::Downloading;
+    progress_.bytes = 0;
+    progress_.bytesTotal = -1;
+    client_.start(covers::titleListUrl(), kMaxListBytes);
+    stage_ = Stage::TitleList;
+}
+
+void Sync::pollTitleList() {
+    const http::State st = client_.step();
+    const http::Progress pr = client_.progress();
+    progress_.bytes = pr.done;
+    progress_.bytesTotal = pr.total;
+    if (st == http::State::Running || st == http::State::Idle) return;
+    if (st == http::State::Failed || client_.status() != 200) {  // no list: the games that need it stay without a cover
+        titlesFailed_ = true;
+        progress_.lastError = "GameTDB title list: " + (st == http::State::Failed ? client_.error() : "HTTP " + std::to_string(client_.status()));
+        return noCover();
+    }
+    const std::vector<std::uint8_t> body = client_.take();
+    titles_ = covers::parseTitleList(std::string(body.begin(), body.end()));
+    titlesLoaded_ = true;
+    startNames();
+}
+
+void Sync::startNames() {
+    nameIds_ = covers::titleIdsByName(titles_, game_->name);
+    namePos_ = 0;
+    if (nameIds_.empty()) return noCover();
+    useNameId();
+}
+
+void Sync::useNameId() {
+    titleId_ = nameIds_[namePos_];
+    regions_ = covers::gametdbRegions(titleId_);
+    regionPos_ = 0;
+    startFallback();
+}
+
+void Sync::nextNameId() {
+    if (++namePos_ < nameIds_.size()) return useNameId();
+    noCover();
+}
+
+// The address just tried has no image: the next region folder, then the next title id of the name, then the
+// repository's other names and TheGamesDB.
+void Sync::fallbackMiss() {
+    if (!searchedUrl_.empty()) return searchMiss();  // TheGamesDB's image is gone
+    if (++regionPos_ < regions_.size()) return startFallback();
+    if (named_) return nextNameId();
+    afterFallbackMiss();
 }
 
 std::string Sync::fallbackUrl() const {
@@ -363,11 +429,7 @@ void Sync::pollFallbackHead() {
     if (st == http::State::Running || st == http::State::Idle) return;
     if (st == http::State::Failed) return failGame(client_.error());
     const int status = client_.status();
-    if (status == 404) {  // not in this region folder: try the next, then the repository's other names
-        if (!searchedUrl_.empty()) return noCover();
-        if (++regionPos_ < regions_.size()) return startFallback();
-        return afterFallbackMiss();
-    }
+    if (status == 404) return fallbackMiss();  // not in this region folder
     if (status == 200) {
         const std::string etag = client_.header("etag"), size = client_.header("content-length");
         if (!etag.empty() && !size.empty()) validator_ = "gametdb:" + etag + "|" + size;
@@ -389,11 +451,7 @@ void Sync::pollFallback() {
     progress_.bytesTotal = pr.total;
     if (st == http::State::Running || st == http::State::Idle) return;
     if (st == http::State::Failed) return failGame(client_.error());
-    if (client_.status() == 404) {
-        if (!searchedUrl_.empty()) return noCover();
-        if (++regionPos_ < regions_.size()) return startFallback();
-        return afterFallbackMiss();
-    }
+    if (client_.status() == 404) return fallbackMiss();
     if (client_.status() != 200) return failGame("HTTP " + std::to_string(client_.status()));
     const std::vector<std::uint8_t> body = client_.take();
     std::vector<std::uint8_t> framed;

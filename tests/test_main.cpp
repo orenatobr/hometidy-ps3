@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -73,6 +74,12 @@ static void testCleanTitle() {
     CHECK_EQ(sorter::cleanTitle("(USA)"), std::string("(USA)"));  // never empty
     CHECK_EQ(sorter::cleanTitle("Broken (tag"), std::string("Broken (tag"));
     CHECK_EQ(sorter::prettyTitle("God of War - Ascension (USA)"), std::string("God of War: Ascension"));
+    // Redump writes the article last ("Evil Within, The"): it goes back to the front, before a subtitle or a disc too
+    CHECK_EQ(sorter::cleanTitle("Evil Within, The (USA) (En,Fr,Es)"), std::string("The Evil Within"));
+    CHECK_EQ(sorter::cleanTitle("Elder Scrolls V, The - Skyrim (USA, Asia) (En,Fr,Es)"), std::string("The Elder Scrolls V - Skyrim"));
+    CHECK_EQ(sorter::cleanTitle("Legend of Dragoon, The (USA, Canada) (Disc 1)"), std::string("The Legend of Dragoon (Disc 1)"));
+    CHECK_EQ(sorter::prettyTitle("Elder Scrolls IV, The - Oblivion (USA)"), std::string("The Elder Scrolls IV: Oblivion"));
+    CHECK_EQ(sorter::cleanTitle("Hello, Theodore (USA)"), std::string("Hello, Theodore"));  // only a whole word
 }
 
 static void testRules() {
@@ -208,6 +215,101 @@ static void testUserLibrary() {
     for (std::size_t i = 0; i < sorted.size() && i < want.size(); ++i) {
         if (sorted[i].find(want[i]) == std::string::npos) {
             std::printf("FAIL user library position %zu: got '%s', wanted '%s'\n", i, sorted[i].c_str(), want[i].c_str());
+            ++g_failed;
+        }
+    }
+}
+
+// ------------------------------------------------------- real console list --
+
+// tests/library_titles.txt: "list|title" for each game of the console (PS3, PS2, PS1), the title being what the sorter
+// reads (the file name of an NTFS game, the title of the game list for the others).
+static std::vector<std::pair<std::string, std::string>> libraryTitles() {
+    std::vector<std::pair<std::string, std::string>> out;
+    std::string text;
+    fsx::readFile("tests/library_titles.txt", text);
+    std::size_t at = 0;
+    while (at < text.size()) {
+        std::size_t end = text.find('\n', at);
+        if (end == std::string::npos) end = text.size();
+        const std::string line = text.substr(at, end - at);
+        at = end + 1;
+        const auto bar = line.find('|');
+        if (!line.empty() && line[0] != '#' && bar != std::string::npos) out.emplace_back(line.substr(0, bar), line.substr(bar + 1));
+    }
+    return out;
+}
+
+static std::vector<std::string> sortedList(const std::string& list) {
+    std::vector<std::string> titles;
+    for (const auto& g : libraryTitles()) {
+        if (g.first == list) titles.push_back(g.second);
+    }
+    return sortTitles(titles);
+}
+
+// The titles containing each text appear one right after the other, in the order given: one franchise, by date.
+static void checkOrder(const std::string& list, const std::vector<std::string>& parts) {
+    const auto sorted = sortedList(list);
+    long last = -1;
+    for (const std::string& part : parts) {
+        long found = -1;
+        for (std::size_t i = 0; i < sorted.size() && found < 0; ++i) {
+            if (sorted[i].find(part) != std::string::npos) found = static_cast<long>(i);
+        }
+        // a game with several discs takes several lines: the next game may start later, never earlier or apart
+        const bool apart = last >= 0 && found > last + 1 && sorted[static_cast<std::size_t>(last + 1)].find(sorted[static_cast<std::size_t>(last)].substr(0, 12)) == std::string::npos;
+        if (found < 0 || found <= last || apart) {
+            std::printf("FAIL %s list: '%s' is %s\n", list.c_str(), part.c_str(), found < 0 ? "missing" : apart ? "apart from the franchise" : "out of order");
+            ++g_failed;
+            return;
+        }
+        last = found;
+    }
+}
+
+// Games of a franchise sit together and follow the release date; a tie goes to the name.
+static void testFranchiseOrder() {
+    CHECK(libraryTitles().size() > 300);
+    checkOrder("ps2", {"Grand Theft Auto III", "Grand Theft Auto - Vice City", "Grand Theft Auto - San Andreas"});
+    checkOrder("ps2", {"Onimusha - Warlords", "Onimusha 2", "Onimusha 3", "Onimusha - Blade Warriors", "Onimusha - Dawn of Dreams"});
+    checkOrder("ps2", {"Ys V", "Ys - The Ark of Napishtim"});
+    checkOrder("ps2", {"Suikoden III", "Suikoden IV", "Suikoden V"});
+    checkOrder("ps2", {"Yakuza (USA)", "Yakuza 2"});
+    checkOrder("ps2", {"Shin Megami Tensei - Nocturne", "Shin Megami Tensei - Persona 3", "Shin Megami Tensei - Persona 4"});
+    checkOrder("ps2", {"Mega Man X7", "Mega Man X8"});
+    checkOrder("psx", {"Crash Bandicoot (USA)", "Crash Bandicoot 2", "Crash Bandicoot - Warped", "CTR - Crash Team Racing"});
+    checkOrder("psx", {"Blood Omen - Legacy of Kain", "Legacy of Kain - Soul Reaver"});
+    checkOrder("psx", {"Suikoden (USA)", "Suikoden II"});
+    checkOrder("psx", {"Tales of Destiny (USA)", "Tales of Destiny II"});
+    checkOrder("psx", {"Mega Man 8", "Mega Man Legends (USA)", "Mega Man Legends 2", "Mega Man X4", "Mega Man X5", "Mega Man X6"});
+    checkOrder("ps3", {"Elder Scrolls IV, The - Oblivion", "Elder Scrolls V, The - Skyrim"});
+    checkOrder("ps3", {"Legend of Heroes, The - Trails of Cold Steel (USA)", "Legend of Heroes, The - Trails of Cold Steel II"});
+    checkOrder("ps3", {"Dragon's Dogma (USA", "Dragon's Dogma - Dark Arisen"});
+    checkOrder("ps3", {"Grand Theft Auto - San Andreas", "Grand Theft Auto IV", "Grand Theft Auto V"});
+    checkOrder("ps3", {"Final Fantasy XIII (", "Final Fantasy XIII-2", "Final Fantasy X + X-2"});
+
+    // the same title read from the disc (capitals, a colon) and from the dump name is one series
+    const auto r = rules();
+    CHECK_EQ(sorter::makeKey("THE LEGEND OF HEROES: TRAILS OF COLD STEEL II", r).series,
+             sorter::makeKey("Legend of Heroes, The - Trails of Cold Steel (USA)", r).series);
+    CHECK_EQ(sorter::makeKey("Elder Scrolls IV, The - Oblivion (USA)", r).series, std::string("elder scrolls"));
+    CHECK_EQ(sorter::makeKey("Evil Within, The (USA) (En,Fr,Es)", r).series, std::string("evil within"));
+}
+
+// A game the table does not know sorts before its dated series mates (no date), so a series that mixes the two
+// is a game missing from the table: every series of the console list is dated for all its games, or for none.
+static void testNoHalfDatedSeries() {
+    const auto r = rules();
+    std::map<std::string, std::pair<int, int>> seen;  // list|series -> {dated, undated}
+    for (const auto& g : libraryTitles()) {
+        const sorter::Key k = sorter::makeKey(g.second, r);
+        auto& n = seen[g.first + "|" + k.series];
+        (k.date ? n.first : n.second)++;
+    }
+    for (const auto& s : seen) {
+        if (s.second.first && s.second.second) {
+            std::printf("FAIL half dated series: %s (%d dated, %d without a date)\n", s.first.c_str(), s.second.first, s.second.second);
             ++g_failed;
         }
     }
@@ -1076,7 +1178,8 @@ static void testCoverSync() {
         const bool list = url.find("api.github.com") != std::string::npos;
         const bool head = url.compare(0, 5, "HEAD ") == 0;
         const bool search = url.find("thegamesdb.net/search") != std::string::npos;  // nothing else has the cover
-        CHECK(list || head || search || url.find("Corrupt") != std::string::npos);
+        const bool titles = url == covers::titleListUrl();  // Unknown (USA) is looked up by name as a last resort
+        CHECK(list || head || search || titles || url.find("Corrupt") != std::string::npos);
     }
 
     // the completed mark drawn afterwards is the user's: the same picture with the mark is kept, not overwritten
@@ -1776,6 +1879,113 @@ static void testNtfsSync() {
     CHECK(tasks::coverState(done) == tasks::CoverState::Marked);
 }
 
+// GameTDB's list of PS3 titles ("ID = Title"): a dump name finds the ids of the same title, best first.
+static const char* const kTitleList =
+    "TITLES = https://www.gametdb.com (type: PS3 language: EN version: 20261227185021)\r\n"
+    "BCAS20309 = Final Fantasy X / X-2 HD Remaster\r\n"
+    "BLES01880 = Final Fantasy X \r\n"
+    "BLUS31211 = Final Fantasy X \r\n"
+    "BLUS31998 = Final Fantasy XIII-2\r\n"
+    "BLES00713 = Dante's Inferno\r\n"
+    "NPUB30478 = Dante's Inferno\r\n"
+    "BLUS30405 = Dante's Inferno\r\n"
+    "BLES01916 = The Evil Within\r\n"
+    "BLUS31374 = The Evil Within\r\n"
+    "BLES01329 = The Elder Scrolls V: Skyrim\r\n"
+    "BLUS30866 = The Elder Scrolls V Skyrim\r\n"
+    "BLUS12345 = Ratchet & Clank: Into the Nexus\r\n"
+    "not a title line\r\n";
+
+static void testTitleListNames() {
+    using V = std::vector<std::string>;
+    const covers::TitleList list = covers::parseTitleList(kTitleList);
+    CHECK_EQ(covers::titleIdsByName(list, "Dante's Inferno (USA) (En,Fr,Es)"), (V{"BLUS30405", "BLES00713", "NPUB30478"}));
+    CHECK_EQ(covers::titleIdsByName(list, "Dante's Inferno (Europe) (En,Fr)").front(), std::string("BLES00713"));
+    CHECK_EQ(covers::titleIdsByName(list, "Evil Within, The (USA) (En,Fr,Es)"), (V{"BLUS31374", "BLES01916"}));
+    CHECK_EQ(covers::titleIdsByName(list, "Elder Scrolls V, The - Skyrim (USA, Asia) (En,Fr,Es)"), (V{"BLUS30866", "BLES01329"}));
+    CHECK_EQ(covers::titleIdsByName(list, "Ratchet & Clank - Into the Nexus (USA)"), (V{"BLUS12345"}));
+    // a compilation disc is listed under its first game: tried after the title as written
+    CHECK_EQ(covers::titleIdsByName(list, "Final Fantasy X + X-2 - HD Remaster (USA, Canada) (En,Fr,De,Es,It)"),
+             (V{"BCAS20309", "BLUS31211", "BLES01880"}));
+    // never a title that only starts the same way
+    CHECK_EQ(covers::titleIdsByName(list, "Final Fantasy XIII-2 (USA, Canada) (En,Fr,Es)"), (V{"BLUS31998"}));
+    CHECK(covers::titleIdsByName(list, "Final Fantasy (USA)").empty());
+    CHECK(covers::titleIdsByName(list, "Nothing Like It (USA)").empty());
+    CHECK(covers::titleIdsByName(covers::parseTitleList(""), "Dante's Inferno (USA)").empty());
+    CHECK(covers::titleListUrl().find("https://www.gametdb.com/") == 0);
+}
+
+// An NTFS game that has no title id (no SFO) and no cover is found by name on GameTDB, after the repository and
+// TheGamesDB came up empty. The list is fetched once, and only when a game needs it.
+static void testNtfsSyncByName() {
+    const std::string root = tempDir("ntfsname");
+    const std::string wm = root + "/wmtmp", db = root + "/covers.db", backup = root + "/backup";
+    fsx::makeDirs(wm);
+    const Bytes box = imageBytes(400, 600), disc = imageBytes(320, 176), own = imageBytes(160, 160);
+
+    touch(wm + "/Dante's Inferno (USA) (En,Fr,Es).ntfs[PS3ISO]");
+    touch(wm + "/Evil Within, The (USA) (En,Fr,Es).ntfs[PS3ISO]");
+    touch(wm + "/Nothing Like It (USA).ntfs[PS3ISO]");
+    touch(wm + "/Ratchet & Clank - Into the Nexus (USA).ntfs[PS3ISO]");  // the disc icon is not a cover: still looked for
+    fsx::writeBytes(wm + "/Ratchet & Clank - Into the Nexus (USA).PNG", disc);
+    touch(wm + "/Kept (USA).ntfs[PS3ISO]");  // has a cover and no id: left alone, never swapped for a guess
+    fsx::writeBytes(wm + "/Kept (USA).png", own);
+
+    const covers::Source& s3 = covers::sourceFor(library::Platform::Ps3);
+    FakeClient fake;
+    fake.routes[covers::treeUrl(s3, "master")] = FakeClient::Route{200, bytesOf(kRootTree)};
+    fake.routes[covers::treeUrl(s3, "boxtree")] = FakeClient::Route{200, bytesOf(folderTree({}))};
+    fake.routes[covers::titleListUrl()] = FakeClient::Route{200, bytesOf(kTitleList)};
+    fake.routes[covers::gametdbUrl("BLUS30405", "US")] = FakeClient::Route{200, box};
+    fake.routes[covers::gametdbUrl("BLUS31374", "US")] = FakeClient::Route{200, box};
+    fake.routes[covers::gametdbUrl("BLUS12345", "US")] = FakeClient::Route{200, box};
+
+    coversync::Sync sync(fake, library::scan({}, wm), db, backup);
+    runSync(sync);
+    const coversync::Counts c = sync.progress().counts;
+    CHECK_EQ(c.added, 2);      // Dante's Inferno, The Evil Within
+    CHECK_EQ(c.replaced, 1);   // Ratchet & Clank: its disc icon
+    CHECK_EQ(c.same, 1);       // Kept
+    CHECK_EQ(c.missing, 1);    // Nothing Like It
+    CHECK_EQ(c.failed, 0);
+    CHECK_EQ(c.fallback, 3);
+    CHECK(sync.progress().missing == std::vector<std::string>{"Nothing Like It (USA)"});
+    CHECK(framed(wm + "/Dante's Inferno (USA) (En,Fr,Es).PNG"));
+    CHECK(framed(wm + "/Evil Within, The (USA) (En,Fr,Es).PNG"));
+    CHECK(framed(wm + "/Ratchet & Clank - Into the Nexus (USA).PNG"));
+    Bytes now;
+    CHECK(fsx::readBytes(wm + "/Kept (USA).png", now) && now == own);
+    CHECK_EQ(std::count(fake.requested.begin(), fake.requested.end(), covers::titleListUrl()), 1);
+
+    // the next round: covers are there and stay; only the game with no cover looks again
+    fake.requested.clear();
+    coversync::Sync again(fake, library::scan({}, wm), db, backup);
+    runSync(again);
+    CHECK_EQ(again.progress().counts.added + again.progress().counts.replaced, 0);
+    CHECK_EQ(again.progress().counts.same, 4);
+    CHECK_EQ(again.progress().counts.missing, 1);
+
+    // nothing to look for: the list is not fetched
+    fsx::removeFile(wm + "/Nothing Like It (USA).ntfs[PS3ISO]");
+    fake.requested.clear();
+    coversync::Sync quiet(fake, library::scan({}, wm), db, backup);
+    runSync(quiet);
+    CHECK_EQ(quiet.progress().counts.missing, 0);
+    CHECK_EQ(std::count(fake.requested.begin(), fake.requested.end(), covers::titleListUrl()), 0);
+
+    // a list that cannot be read is not an error of the game: it stays without a cover
+    FakeClient offline;
+    offline.routes[covers::treeUrl(s3, "master")] = FakeClient::Route{200, bytesOf(kRootTree)};
+    offline.routes[covers::treeUrl(s3, "boxtree")] = FakeClient::Route{200, bytesOf(folderTree({}))};
+    offline.routes[covers::titleListUrl()] = FakeClient::Route{503, {}};
+    fsx::makeDirs(root + "/wm2");
+    touch(root + "/wm2/Dante's Inferno (USA) (En,Fr,Es).ntfs[PS3ISO]");
+    coversync::Sync cut(offline, library::scan({}, root + "/wm2"), "", "");
+    runSync(cut);
+    CHECK_EQ(cut.progress().counts.missing, 1);
+    CHECK_EQ(cut.progress().counts.failed, 0);
+}
+
 static void testNtfsApp() {
     const std::string root = tempDir("ntfsapp");
     const std::string hdd = root + "/dev_hdd0", wm = hdd + "/tmp/wmtmp";
@@ -1851,6 +2061,8 @@ int main() {
     testPs1SequelsWithoutNumbers();
     testCrashBandicootOrder();
     testUserLibrary();
+    testFranchiseOrder();
+    testNoHalfDatedSeries();
     testBalanced();
     testMygames();
     testRealXml();
@@ -1876,6 +2088,8 @@ int main() {
     testNtfsAdopt();
     testNtfsSort();
     testNtfsSync();
+    testTitleListNames();
+    testNtfsSyncByName();
     testNtfsApp();
     if (g_failed) {
         std::printf("%d check(s) failed\n", g_failed);

@@ -671,6 +671,7 @@ void App::updateCovers(const platform::Input& in) {
             platform::log("covers: end added=%d replaced=%d same=%d missing=%d failed=%d fallback=%d indexErrors=%d last=%s", p.counts.added,
                           p.counts.replaced, p.counts.same, p.counts.missing, p.counts.failed, p.counts.fallback, p.indexErrors,
                           p.lastError.c_str());
+            for (const std::string& name : p.missing) platform::log("covers: no cover online for %s", name.c_str());
             covers_.clear();  // new images on disk
             scanGames();
             linkIcons();

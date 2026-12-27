@@ -83,6 +83,7 @@ kingdom hearts hd 2 5           | kingdom hearts | 2014-12
 kingdom hearts ii               | kingdom hearts | 2006-03
 kingdom hearts                  | kingdom hearts | 2002-09
 tales of destiny 2              | tales of | 2002-11
+tales of destiny ii             | tales of | 2001-12
 tales of destiny directors cut  | tales of | 2006-11
 tales of destiny                | tales of | 1997-12
 tales of eternia                | tales of | 2000-12
@@ -107,12 +108,17 @@ wild arms 3                     | wild arms | 2002-04
 shadow hearts from the new world | shadow hearts | 2005-10
 shadow hearts covenant          | shadow hearts | 2004-02
 shadow hearts                   | shadow hearts | 2001-07
+suikoden v                      | suikoden | 2006-02
+suikoden iv                     | suikoden | 2005-08
+suikoden iii                    | suikoden | 2002-11
+suikoden ii                     | suikoden | 1998-12
 suikoden                        | suikoden | 1996-12
 grandia xtreme                  | grandia | 2002-08
 grandia iii                     | grandia | 2007-02
 grandia 3                       | grandia | 2007-02
 grandia ii                      | grandia | 2000-12
 grandia                         | grandia | 1999-06
+ys the ark of napishtim         | ys | 2006-02
 ys v                            | ys | 2006-01
 ni no kuni                      | ni no kuni | 2013-01
 white knight chronicles ii      | white knight chronicles | 2011-02
@@ -140,6 +146,8 @@ resident evil                   | resident evil | 1996-03
 dino crisis 2                   | dino crisis | 2000-09
 dino crisis                     | dino crisis | 1999-07
 onimusha dawn of dreams         | onimusha | 2006-03
+onimusha blade warriors         | onimusha | 2004-03
+onimusha warlords               | onimusha | 2001-01
 onimusha 3                      | onimusha | 2004-02
 onimusha 2                      | onimusha | 2002-03
 onimusha                        | onimusha | 2001-01
@@ -154,6 +162,12 @@ super street fighter iv         | street fighter | 2010-04
 ultra street fighter iv         | street fighter | 2014-06
 viewtiful joe 2                 | viewtiful joe | 2004-11
 viewtiful joe                   | viewtiful joe | 2003-06
+mega man x8                     | mega man x | 2004-12
+mega man x7                     | mega man x | 2004-01
+mega man x6                     | mega man x | 2001-11
+mega man x5                     | mega man x | 2000-11
+mega man x4                     | mega man x | 1997-10
+mega man 8                      | mega man | 1997-01
 mega man legends 2              | mega man legends | 2000-10
 mega man legends                | mega man legends | 1998-12
 parasite eve 2                  | parasite eve | 2000-09
@@ -183,6 +197,7 @@ metal gear solid 3              | metal gear solid | 2004-11
 metal gear solid 2              | metal gear solid | 2001-11
 metal gear solid                | metal gear solid | 1998-10
 yakuza dead souls               | yakuza | 2012-03
+yakuza 2                        | yakuza | 2008-09
 yakuza 3                        | yakuza | 2010-02
 yakuza 4                        | yakuza | 2011-03
 yakuza 5                        | yakuza | 2015-12
@@ -236,11 +251,23 @@ dragon age inquisition          | dragon age | 2014-11
 dragon age origins              | dragon age | 2009-11
 fallout new vegas               | fallout | 2010-10
 fallout 3                       | fallout | 2008-10
+dragons dogma dark arisen       | dragons dogma | 2013-04
+dragons dogma                   | dragons dogma | 2012-05
+legend of heroes trails of cold steel ii | legend of heroes | 2016-09
+legend of heroes trails of cold steel    | legend of heroes | 2015-12
+shin megami tensei persona 4    | shin megami tensei | 2008-12
+shin megami tensei persona 3    | shin megami tensei | 2007-07
+shin megami tensei nocturne     | shin megami tensei | 2004-10
 elder scrolls v skyrim          | elder scrolls | 2011-11
 elder scrolls iv oblivion       | elder scrolls | 2007-03
+grand theft auto iii            | grand theft auto | 2001-10
+grand theft auto vice city      | grand theft auto | 2002-10
+grand theft auto san andreas    | grand theft auto | 2004-10  # the PS3 disc is a 2015 port: kept with the game
+grand theft auto 2              | grand theft auto | 1999-11
 grand theft auto iv             | grand theft auto | 2008-04
 grand theft auto v              | grand theft auto | 2013-09
 grand theft auto episodes from liberty city | grand theft auto | 2010-10
+grand theft auto                | grand theft auto | 1997-10
 gran turismo 5 prologue         | gran turismo | 2008-04
 gran turismo 5                  | gran turismo | 2010-11
 gran turismo 6                  | gran turismo | 2013-12
@@ -281,6 +308,12 @@ prince of persia trilogy        | prince of persia | 2010-12
 prince of persia classic trilogy | prince of persia | 2010-12
 prince of persia                | prince of persia | 2008-12
 crash bash                      | crash bandicoot | 2000-12
+ctr crash team racing           | crash bandicoot | 1999-10
+crash team racing               | crash bandicoot | 1999-10
+legacy of kain soul reaver 2    | legacy of kain | 2001-11
+legacy of kain soul reaver      | legacy of kain | 1999-08
+legacy of kain defiance         | legacy of kain | 2003-11
+blood omen legacy of kain       | legacy of kain | 1996-11
 crash bandicoot warped          | crash bandicoot | 1998-10
 crash bandicoot 3               | crash bandicoot | 1998-10
 crash bandicoot 2               | crash bandicoot | 1997-11

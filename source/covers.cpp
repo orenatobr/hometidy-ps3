@@ -4,6 +4,8 @@
 #include <cctype>
 #include <cstring>
 
+#include "sorter.h"
+
 namespace covers {
 namespace {
 
@@ -434,6 +436,76 @@ std::string tgdbCoverUrl(const std::string& html, const std::string& gameName) {
         }
     }
     return best;
+}
+
+std::string titleListUrl() { return "https://www.gametdb.com/ps3tdb.txt"; }
+
+namespace {
+
+// The same key for a dump name ("Evil Within, The - X") and a GameTDB title ("The Evil Within: X").
+std::string nameKey(const std::string& title) { return sorter::normalize(sorter::cleanTitle(title)); }
+
+// Region letter of a title id: the third letter of "BLUS", "BCES", "NPUB".
+char idRegion(const std::string& id) { return id.size() > 2 ? static_cast<char>(std::toupper(static_cast<unsigned char>(id[2]))) : '?'; }
+
+char nameRegion(const std::string& gameName) {
+    const Parts p = split(gameName);
+    const std::string tag = p.groups.empty() ? "" : p.groups.front();
+    if (tag.find("USA") != std::string::npos) return 'U';
+    if (tag.find("Europe") != std::string::npos) return 'E';
+    if (tag.find("Japan") != std::string::npos) return 'J';
+    return 'U';  // Asia, Korea, Brazil... : the US disc is the likeliest art
+}
+
+int idRank(const std::string& id, char region) {
+    const bool disc = id.compare(0, 2, "BL") == 0 || id.compare(0, 2, "BC") == 0;  // "NP.." ids are downloads
+    return (disc ? 0 : 100) + (idRegion(id) == region ? 0 : 10);
+}
+
+}  // namespace
+
+TitleList parseTitleList(const std::string& text) {
+    TitleList list;
+    std::size_t at = 0;
+    while (at < text.size()) {
+        std::size_t end = text.find('\n', at);
+        if (end == std::string::npos) end = text.size();
+        std::string line = text.substr(at, end - at);
+        at = end + 1;
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+        const auto eq = line.find(" = ");
+        if (eq != 9) continue;  // an id is nine letters and digits; the header line is not one
+        const std::string id = line.substr(0, eq);
+        if (!std::all_of(id.begin(), id.end(), [](char c) { return std::isupper(static_cast<unsigned char>(c)) || std::isdigit(static_cast<unsigned char>(c)); })) continue;
+        const std::string key = nameKey(line.substr(eq + 3));
+        if (!key.empty()) list.ids[key].push_back(id);
+    }
+    return list;
+}
+
+std::vector<std::string> titleIdsByName(const TitleList& list, const std::string& gameName) {
+    const char region = nameRegion(gameName);
+    std::vector<std::string> out;
+    auto add = [&](const std::string& key) {
+        const auto it = list.ids.find(key);
+        if (it == list.ids.end()) return;
+        std::vector<std::string> ids = it->second;
+        std::stable_sort(ids.begin(), ids.end(), [&](const std::string& a, const std::string& b) { return idRank(a, region) < idRank(b, region); });
+        for (const std::string& id : ids) {
+            if (std::find(out.begin(), out.end(), id) == out.end()) out.push_back(id);
+        }
+    };
+    add(nameKey(gameName));
+    const std::string base = split(gameName).base;
+    for (const char* sep : {" + ", " / "}) {
+        const auto at = base.find(sep);
+        if (at != std::string::npos && at > 0) {
+            add(nameKey(base.substr(0, at)));
+            break;
+        }
+    }
+    if (out.size() > 6) out.resize(6);
+    return out;
 }
 
 std::string imageUrl(const Source& s, const std::string& remoteName) {
