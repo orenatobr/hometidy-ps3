@@ -253,8 +253,10 @@ std::string relinkIcons(const std::string& text, const std::function<std::string
         if (act != std::string::npos && ic != std::string::npos) {
             const auto aStart = act + kAction.size(), aEnd = block.find(kEnd, aStart);
             const auto iStart = ic + kIcon.size(), iEnd = block.find(kEnd, iStart);
-            if (aEnd != std::string::npos && iEnd != std::string::npos &&
-                block.substr(iStart, iEnd - iStart).find("/wm_icons/") != std::string::npos) {
+            const std::string icon = iEnd == std::string::npos ? "" : block.substr(iStart, iEnd - iStart);
+            // webMAN's placeholder, or the ICON0 it extracted into wmtmp (the disc's logo) while the game had no cover
+            const bool standIn = icon.find("/wm_icons/") != std::string::npos || icon.compare(0, 20, "/dev_hdd0/tmp/wmtmp/") == 0;
+            if (aEnd != std::string::npos && iEnd != std::string::npos && standIn) {
                 std::string base = urlDecode(block.substr(aStart, aEnd - aStart));
                 const auto dev = base.find("/dev_");
                 if (dev != std::string::npos) {
@@ -262,7 +264,7 @@ std::string relinkIcons(const std::string& text, const std::function<std::string
                     const auto dot = base.rfind('.');
                     if (dot != std::string::npos && dot > base.rfind('/')) base.resize(dot);
                     const std::string cover = coverOf(base);
-                    if (!cover.empty()) {
+                    if (!cover.empty() && cover != icon) {  // an NTFS game's own cover in wmtmp is already linked
                         block.replace(iStart, iEnd - iStart, cover);
                         ++count;
                     }

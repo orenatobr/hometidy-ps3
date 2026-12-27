@@ -278,6 +278,8 @@ static void testFranchiseOrder() {
     checkOrder("ps2", {"Yakuza (USA)", "Yakuza 2"});
     checkOrder("ps2", {"Shin Megami Tensei - Nocturne", "Shin Megami Tensei - Persona 3", "Shin Megami Tensei - Persona 4"});
     checkOrder("ps2", {"Mega Man X7", "Mega Man X8"});
+    // the Director's Cut is the remake of the first Tales of Destiny: it goes before the sequel
+    checkOrder("ps2", {"Tales of Destiny - Directors Cut", "Tales of Destiny 2"});
     checkOrder("psx", {"Crash Bandicoot (USA)", "Crash Bandicoot 2", "Crash Bandicoot - Warped", "CTR - Crash Team Racing"});
     checkOrder("psx", {"Blood Omen - Legacy of Kain", "Legacy of Kain - Soul Reaver"});
     checkOrder("psx", {"Suikoden (USA)", "Suikoden II"});
@@ -616,6 +618,10 @@ static void testRelinkIcons() {
         entry("0003", dir + "/PSXISO/Other.png", "/mount_ps3/dev_hdd0/PSXISO/Other.bin") +                // real icon: stays
         entry("0004", placeholder, "/mount_ps3/dev_hdd0/PSXISO/Spyro+2+-+Ripto%27s+Rage!+(USA).bin") +      // %27 decoded; jpg cover
         entry("0005", "/dev_hdd0/tmp/wm_icons/icon_wm_ps3.png", "/mount_ps3/dev_hdd0/PS3ISO/Ratchet+%26+Clank+(USA).iso") +
+        // webMAN's own ICON0 of the disc (the game's logo, taken before there was a cover): replaced by the cover next to the game
+        entry("0006", "/dev_hdd0/tmp/wmtmp/Infamous (USA).PNG", "/mount_ps3/dev_hdd0/PS3ISO/Infamous+(USA).iso") +
+        entry("0007", "/dev_hdd0/tmp/wmtmp/No+Cover.PNG", "/mount_ps3/dev_hdd0/PS3ISO/No+Cover.iso") +  // no cover next to it: the disc icon stays
+        entry("0008", "/dev_hdd0/tmp/wmtmp/Stub (USA).png", "/mount_ps3/dev_hdd0/tmp/wmtmp/Stub+(USA).ntfs[PS3ISO]") +  // an NTFS game: this is its cover
         "</A><I class=\"type:x-xmb/module-action\" key=\"0001\" attr=\"0001\"/></V></X>";
     // the covers live where the paths point: the test maps /dev_hdd0 to the temp dir
     auto coverOf = [&](const std::string& base) -> std::string {
@@ -628,9 +634,15 @@ static void testRelinkIcons() {
     touch(dir + "/PSXISO/Crash Bandicoot - Warped (USA).png");
     touch(dir + "/PSXISO/Spyro 2 - Ripto's Rage! (USA).jpg");
     touch(dir + "/PS3ISO/Ratchet & Clank (USA).png");
+    touch(dir + "/PS3ISO/Infamous (USA).png");
+    fsx::makeDirs(dir + "/tmp/wmtmp");
+    touch(dir + "/tmp/wmtmp/Stub (USA).png");
     int changed = 0;
     const std::string out = mygames::relinkIcons(xml, coverOf, &changed);
-    CHECK_EQ(changed, 3);
+    CHECK_EQ(changed, 4);
+    CHECK(out.find("<P key=\"icon\"><>/dev_hdd0/PS3ISO/Infamous (USA).png</>") != std::string::npos);
+    CHECK(out.find("<P key=\"icon\"><>/dev_hdd0/tmp/wmtmp/No+Cover.PNG</>") != std::string::npos);
+    CHECK(out.find("<P key=\"icon\"><>/dev_hdd0/tmp/wmtmp/Stub (USA).png</>") != std::string::npos);
     CHECK(out.find("<P key=\"icon\"><>/dev_hdd0/PSXISO/Crash Bandicoot - Warped (USA).png</>") != std::string::npos);
     CHECK(out.find("<P key=\"icon\"><>/dev_hdd0/PSXISO/Spyro 2 - Ripto's Rage! (USA).jpg</>") != std::string::npos);
     CHECK(out.find("<P key=\"icon\"><>/dev_hdd0/PS3ISO/Ratchet & Clank (USA).png</>") != std::string::npos);
@@ -649,7 +661,7 @@ static void testRelinkIcons() {
     const std::string path = dir + "/mygames.xml";
     touch(path, xml);
     const auto plan = tasks::planIcons(xml, coverOf);
-    CHECK(plan.has_value() && plan->changed == 3);
+    CHECK(plan.has_value() && plan->changed == 4);
     const auto r = tasks::applyIcons(path, *plan, dir + "/backup", "20261119_150000");
     CHECK(r.status == tasks::Status::Ok);
     std::string now;

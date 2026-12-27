@@ -84,7 +84,7 @@ kingdom hearts ii               | kingdom hearts | 2006-03
 kingdom hearts                  | kingdom hearts | 2002-09
 tales of destiny 2              | tales of | 2002-11
 tales of destiny ii             | tales of | 2001-09
-tales of destiny directors cut  | tales of | 2006-11
+tales of destiny directors cut  | tales of | 1997-12  # remake of the first game: sits with it, before the sequel
 tales of destiny                | tales of | 1997-12
 tales of eternia                | tales of | 2000-12
 tales of rebirth                | tales of | 2004-12

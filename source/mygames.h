@@ -71,10 +71,11 @@ private:
 /// File name of the game a mount action points to ("/mount_ps3/dev_hdd0/PS3ISO/A+B.iso" -> "A B.iso").
 std::string fileName(const std::string& action);
 
-/// Links the cover of every game whose icon is webMAN's placeholder.
+/// Links the cover of every game whose icon is webMAN's placeholder or the disc icon it extracted.
 ///
 /// webMAN writes a placeholder icon (a path under `/wm_icons/`) for a game that has no cover when it builds the
-/// list, and keeps it until the next rebuild, so a cover added later is not shown. The game is found from its
+/// list, or the ICON0 of the disc it extracted to `/tmp/wmtmp/` (the game's logo, 320 x 176), and keeps it until
+/// the next rebuild, so a cover added later is not shown. The game is found from its
 /// mount action (`/mount_ps3/dev_hdd0/PSXISO/Crash+Bandicoot+(USA).bin`: URL encoded, the file name without its
 /// extension is the cover name). An icon that is not a placeholder, a game without a cover and the platform
 /// headers are left as they are.
