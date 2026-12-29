@@ -69,6 +69,7 @@ private:
     void drawCovers();
     void startCovers();
     void linkIcons();
+    std::optional<tasks::SortPlan> planSort(const std::string& xml) const;  ///< tasks::planSort with the title ids read from the game folders.
     void drawBar(int x, int y, int w, double fraction, bool unknown);
     void drawMessage();
     // shared pieces

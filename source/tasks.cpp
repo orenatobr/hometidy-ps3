@@ -49,7 +49,8 @@ int SegmentPlan::moves() const {
     return n;
 }
 
-std::optional<SortPlan> planSort(const std::string& xml, const std::vector<sorter::Rule>& rules) {
+std::optional<SortPlan> planSort(const std::string& xml, const std::vector<sorter::Rule>& rules,
+                                 const std::function<std::string(const std::string&)>& idOf) {
     const auto list = mygames::List::parse(xml);
     if (!list) return std::nullopt;
 
@@ -61,6 +62,7 @@ std::optional<SortPlan> planSort(const std::string& xml, const std::vector<sorte
         struct Entry {
             PlanRow row;
             sorter::Key key;
+            mygames::Category cat;
         };
         std::vector<Entry> entries;
         for (std::size_t i = 0; i < seg.games.size(); ++i) {
@@ -71,10 +73,15 @@ std::optional<SortPlan> planSort(const std::string& xml, const std::vector<sorte
             // An NTFS game may carry the title from the disc: sort it by file name, like the games on the internal disk.
             const std::string stub = library::stubName(mygames::fileName(seg.games[i].action));
             e.key = sorter::makeKey(stub.empty() ? seg.games[i].title : stub, rules);
+            e.cat = mygames::categoryOf(seg.games[i], idOf);
             entries.push_back(std::move(e));
         }
         std::stable_sort(entries.begin(), entries.end(),
-                         [](const Entry& a, const Entry& b) { return sorter::less(a.key, b.key); });
+                         [](const Entry& a, const Entry& b) {
+                             if (a.cat.kind != b.cat.kind) return a.cat.kind < b.cat.kind;
+                             if (a.cat.system != b.cat.system) return a.cat.system < b.cat.system;
+                             return sorter::less(a.key, b.key);
+                         });
 
         SegmentPlan sp;
         sp.id = seg.id;

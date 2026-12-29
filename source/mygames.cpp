@@ -115,6 +115,62 @@ bool balanced(const std::string& text) {
     return stack.empty();
 }
 
+namespace {
+
+std::string lowerAscii(std::string s) {
+    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+// First "ABCD12345" in the text, empty when none.
+std::string findTitleId(const std::string& text) {
+    for (std::size_t i = 0; i + 9 <= text.size(); ++i) {
+        bool ok = true;
+        for (std::size_t k = 0; k < 9 && ok; ++k) {
+            const unsigned char c = static_cast<unsigned char>(text[i + k]);
+            ok = k < 4 ? (c >= 'A' && c <= 'Z') : std::isdigit(c) != 0;
+        }
+        if (ok && (i == 0 || !std::isalnum(static_cast<unsigned char>(text[i - 1]))) &&
+            (i + 9 == text.size() || !std::isalnum(static_cast<unsigned char>(text[i + 9]))))
+            return text.substr(i, 9);
+    }
+    return "";
+}
+
+}  // namespace
+
+bool retailId(const std::string& id) {
+    if (id.size() != 9 || findTitleId(id) != id) return false;
+    return id.compare(0, 2, "BL") == 0 || id.compare(0, 2, "BC") == 0 || id.compare(0, 2, "NP") == 0;
+}
+
+Category categoryOf(const Game& game, const std::function<std::string(const std::string&)>& idOf) {
+    Category cat;
+    std::string path = urlDecode(game.action);
+    const auto dev = path.find("/dev_");
+    if (dev == std::string::npos) return cat;
+    path = path.substr(dev);
+    const std::string low = lowerAscii(path);
+
+    const auto roms = low.find("/roms/");
+    if (roms != std::string::npos) {
+        cat.kind = Kind::Rom;
+        const auto from = roms + 6, to = path.find('/', from);
+        cat.system = path.substr(from, to == std::string::npos ? std::string::npos : to - from);
+        for (char& c : cat.system) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        return cat;
+    }
+    // a game folder, not an image: .../GAMES/<folder>
+    static const char* kFolders[] = {"/games/", "/gamez/", "/game/"};
+    bool folder = false;
+    for (const char* f : kFolders) folder = folder || low.find(f) != std::string::npos;
+    if (!folder || low.find(".iso") != std::string::npos) return cat;
+    std::string id = findTitleId(game.info);
+    if (id.empty() && idOf) id = idOf(path);
+    if (!id.empty() && !retailId(id)) cat.kind = Kind::Homebrew;
+    return cat;
+}
+
 std::string platformLabel(const std::string& platform) {
     if (platform == "ps3") return "PS3";
     if (platform == "ps2") return "PS2";
@@ -164,6 +220,7 @@ std::optional<List> List::parse(const std::string& text) {
             g.title = decodeEntities(between(text, tagEnd, bodyEnd, "<P key=\"title\"><>", "</>"));
             g.icon = decodeEntities(between(text, tagEnd, bodyEnd, "<P key=\"icon\"><>", "</>"));
             g.action = decodeEntities(between(text, tagEnd, bodyEnd, "<P key=\"module_action\"><>", "</>"));
+            g.info = decodeEntities(between(text, tagEnd, bodyEnd, "<P key=\"info\"><>", "</>"));
             defs[key] = g;
         }
 

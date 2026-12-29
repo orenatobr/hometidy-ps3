@@ -23,6 +23,7 @@ struct Game {
     std::string title;   ///< Title as stored (entities decoded).
     std::string icon;    ///< Cover path from the definition, empty when missing.
     std::string action;  ///< Mount action, e.g. /mount_ps3/dev_hdd0/PS3ISO/name.iso
+    std::string info;    ///< Info line webMAN shows under the title, e.g. "hdd0/PS3ISO" (it may carry the title id).
 };
 
 /// A platform segment.
@@ -89,6 +90,29 @@ std::string fileName(const std::string& action);
 /// Returns:
 ///     The new text.
 std::string relinkIcons(const std::string& text, const std::function<std::string(const std::string&)>& coverOf, int* changed = nullptr);
+
+/// What an entry of the list is. webMAN lists them together (or the ROMs in their own segments).
+enum class Kind { Game = 0, Homebrew = 1, Rom = 2 };
+
+struct Category {
+    Kind kind = Kind::Game;
+    std::string system;  ///< ROM folder in upper case ("SNES"), empty for the other kinds.
+};
+
+/// True for the id of a retail game or a store download ("BLUS30443", "NPUA80001"); homebrew uses other prefixes.
+bool retailId(const std::string& id);
+
+/// Tells a game from a homebrew and from an emulator ROM.
+///
+/// A mount path with a `ROMS` folder is a ROM of the system named by the next folder. An entry in a game folder
+/// (`GAMES`, `GAMEZ`, `game`) whose title id is not a retail one is a homebrew; the id comes from the info line, or
+/// from `idOf` (the app reads it from the folder's PARAM.SFO). Everything else, and an entry whose id is unknown,
+/// is a game, so the worst case is the order the app had before.
+///
+/// Args:
+///     game: The entry.
+///     idOf: Gets a game folder path ("/dev_hdd0/GAMES/multiMAN") and returns its title id, or empty.
+Category categoryOf(const Game& game, const std::function<std::string(const std::string&)>& idOf = {});
 
 /// True when every `<tag>` has its `</tag>` (the file uses `<>` ... `</>` pairs as well).
 bool balanced(const std::string& text);

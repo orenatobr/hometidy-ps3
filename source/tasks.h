@@ -60,10 +60,13 @@ struct SortPlan {
 /// Args:
 ///     xml: Content of mygames.xml.
 ///     rules: Series table.
+///     idOf: Title id of a game folder, see mygames::categoryOf (without it a homebrew is told by the info line only).
 ///
 /// Returns:
-///     The plan, or nothing when the text is not a game list this app understands.
-std::optional<SortPlan> planSort(const std::string& xml, const std::vector<sorter::Rule>& rules);
+///     The plan, or nothing when the text is not a game list this app understands. In a segment the games come
+///     first, then the homebrew, then the ROMs by system; each group is in series order.
+std::optional<SortPlan> planSort(const std::string& xml, const std::vector<sorter::Rule>& rules,
+                                 const std::function<std::string(const std::string&)>& idOf = {});
 
 /// Writes a planned sort: re-checks the file, saves a backup, writes, reads back.
 ///
