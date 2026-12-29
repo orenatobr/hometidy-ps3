@@ -2,7 +2,7 @@
 
 A PS3 homebrew app for consoles with custom firmware and webMAN MOD. It does three chores you would otherwise do over FTP:
 
-1. **Sort game list**: puts the webMAN game list (`mygames.xml`) in order, A to Z. Games of one series go by release date (see [Series table](#series-table)).
+1. **Sort game list**: puts the webMAN game list (`mygames.xml`) in order, A to Z. Games of one series go by release date (see [Series table](#series-table)). Homebrew and emulator ROMs go after the games (ROMs grouped by system), see [Homebrew and ROMs](#homebrew-and-roms).
 2. **Mark as completed**: draws a green check on the cover of a game you finished. You can remove it later.
 3. **Update covers**: compares the cover next to each PS3, PS2 and PS1 game with the cover repository and downloads the ones that are missing or different, with a progress bar that names the image being downloaded.
 
@@ -45,6 +45,10 @@ webMAN reads NTFS with a driver of its own, so no other app can open the drive: 
 - **A game you moved from the internal disk** gets back the cover left in `PS3ISO`, completed mark included, the first time the app starts.
 - **A refresh can put the disc icon back** over a cover. The app keeps its own copy of each NTFS cover in `/dev_hdd0/hometidy/ntfs/` and restores it at the next start. The replaced icon is saved to `backup/replaced/`.
 - **The title id** for the GameTDB fallback comes from the `.SFO` webMAN extracts, which many games only have after being played once. Without it the cover is looked for by name (libretro, then TheGamesDB, then GameTDB's list of titles), and a cover the game already has is kept instead of being replaced by a name match from another region.
+
+## Homebrew and ROMs
+
+webMAN lists homebrew and emulator ROMs together with the games. The sort keeps them apart, in this order inside each list: **games** (franchise and release date), **homebrew** (A to Z), **ROMs** (grouped by system, A to Z inside each). A mount path with a `ROMS/<system>` folder is a ROM. An entry in a game folder (`GAMES`, `GAMEZ`, `game`) is a homebrew when its title id, read from the folder's `PS3_GAME/PARAM.SFO` or from webMAN's info line, does not start with `BL`, `BC` or `NP` (the retail and store prefixes). When the id cannot be read the entry stays among the games.
 
 ## Series table
 

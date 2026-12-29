@@ -558,6 +558,58 @@ static void testLibrary() {
     CHECK_EQ(std::string(library::label(library::Platform::Psx)), std::string("PS1"));
 }
 
+// Homebrew and emulator ROMs share webMAN's PS3 list with the games: they go after the games, ROMs by system.
+static std::string rawEntry(const std::string& key, const std::string& title, const std::string& action, const std::string& info) {
+    return "<T key=\"" + key + "\" include=\"inc\"><P key=\"icon\"><>/dev_hdd0/tmp/wmtmp/" + key + ".PNG</></P><P key=\"title\"><>" +
+           title + "</></P><P key=\"module_action\"><>" + action + "</></P><P key=\"info\"><>" + info + "</></P></T>";
+}
+
+static void testCategories() {
+    CHECK(mygames::retailId("BLUS30443") && mygames::retailId("NPUA80001") && mygames::retailId("BCES00510"));
+    CHECK(!mygames::retailId("MMCM13537") && !mygames::retailId("") && !mygames::retailId("BLUS3044"));
+
+    const std::map<std::string, std::string> ids = {{"/dev_hdd0/GAMES/multiMAN", "MMCM13537"}, {"/dev_hdd0/GAMES/Resistance 3", "BCUS98174"}};
+    const auto idOf = [&](const std::string& path) {
+        const auto it = ids.find(path);
+        return it == ids.end() ? std::string() : it->second;
+    };
+    const auto cat = [&](const std::string& action, const std::string& info) {
+        mygames::Game g;
+        g.action = action;
+        g.info = info;
+        return mygames::categoryOf(g, idOf);
+    };
+    CHECK(cat("/mount_ps3/dev_hdd0/PS3ISO/Alpha.iso", "hdd0/PS3ISO").kind == mygames::Kind::Game);
+    CHECK(cat("/mount_ps3/dev_hdd0/GAMES/Resistance+3", "hdd0/GAMES").kind == mygames::Kind::Game);    // retail id from its SFO
+    CHECK(cat("/mount_ps3/dev_hdd0/GAMES/multiMAN", "hdd0/GAMES").kind == mygames::Kind::Homebrew);     // id from its SFO
+    CHECK(cat("/mount_ps3/dev_hdd0/GAMES/Unknown", "hdd0/GAMES | SMAN00100").kind == mygames::Kind::Homebrew);  // id from the info line
+    CHECK(cat("/mount_ps3/dev_hdd0/GAMES/Unknown", "hdd0/GAMES").kind == mygames::Kind::Game);          // no id: stays a game
+    const auto rom = cat("/mount_ps3/dev_usb000/ROMS/snes/Super+Mario+World.sfc", "usb000/ROMS");
+    CHECK(rom.kind == mygames::Kind::Rom && rom.system == "SNES");
+    CHECK(cat("/mount_ps3/dev_hdd0/roms/NES/Zelda.nes", "hdd0/ROMS").system == "NES");
+
+    // the whole sort: games (by series), homebrew, then the ROMs by system
+    const std::vector<std::string> keys = {"0001", "0002", "0003", "0004", "0005", "0006"};
+    std::string xml = "<?xml version=\"1.0\"?><X><V id=\"seg_wm_ps3_items\"><A><T key=\"inc\"><P key=\"module_name\"><>idle_plugin</></P></T>";
+    xml += rawEntry("0001", "Zelda", "/mount_ps3/dev_hdd0/ROMS/NES/Zelda.nes", "hdd0/ROMS");
+    xml += rawEntry("0002", "multiMAN", "/mount_ps3/dev_hdd0/GAMES/multiMAN", "hdd0/GAMES");
+    xml += rawEntry("0003", "Resistance 3", "/mount_ps3/dev_hdd0/PS3ISO/Resistance+3.iso", "hdd0/PS3ISO");
+    xml += rawEntry("0004", "Super Mario World", "/mount_ps3/dev_hdd0/ROMS/SNES/Super+Mario+World.sfc", "hdd0/ROMS");
+    xml += rawEntry("0005", "Alpha Protocol", "/mount_ps3/dev_hdd0/PS3ISO/Alpha+Protocol.iso", "hdd0/PS3ISO");
+    xml += rawEntry("0006", "Contra", "/mount_ps3/dev_hdd0/ROMS/NES/Contra.nes", "hdd0/ROMS");
+    xml += "</A><I>";
+    for (const auto& k : keys) xml += tag(k);
+    xml += "</I></V></X>";
+    const auto plan = tasks::planSort(xml, rules(), idOf);
+    CHECK(plan.has_value());
+    if (!plan) return;
+    std::vector<std::string> got;
+    for (const auto& r : plan->segments[0].rows) got.push_back(r.name);
+    const std::vector<std::string> want = {"Alpha Protocol", "Resistance 3", "multiMAN", "Contra", "Zelda", "Super Mario World"};
+    CHECK(got == want);
+    CHECK_EQ(plan->sorted.size(), xml.size());
+}
+
 // ----------------------------------------------------------------- tasks --
 
 static void testSortTasks() {
@@ -2109,6 +2161,7 @@ int main() {
     testRealXml();
     testBadge();
     testLibrary();
+    testCategories();
     testSortTasks();
     testCoverTasks();
     testRelinkIcons();

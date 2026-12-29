@@ -2,6 +2,12 @@
 
 Every release lists what changed here, newest first. The section of a version is its release notes: `tools/release_notes.sh` prints it and `tools/dist.sh` refuses to package a version that has none. The version lives in `VERSION`; the app, `PARAM.SFO`, the package art and the file names (`hometidy_ps3_v<version>.pkg`) all read it, and the tag is `v<version>`.
 
+## v1.5.0
+- New: homebrew and emulator ROMs no longer sit among the games. Asked in issue #11 (*"more sorting categories, like homebrews, emulators, etc, because all of those are mixed with ps3 games"*). webMAN puts them in the same list as the PS3 games (or the ROMs in their own `seg_wm_rom_*` lists), so a sort by title mixed *multiMAN* in with the games. Each list is now ordered in three blocks: the **games** first (franchise and release date, as before), then the **homebrew** (A to Z), then the **emulator ROMs**, grouped by system (`ROMS/NES`, `ROMS/SNES`...) and A to Z inside each system.
+- How an entry is told apart: a mount path with a `ROMS` folder is a ROM of the system named by the next folder. An entry in a game folder (`GAMES`, `GAMEZ`, `game`) is a homebrew when its title id is not a retail one: retail ids start with `BL`, `BC` or `NP` (`BLUS30443`, `NPUA80001`), homebrew uses others (`MMCM13537`). The id is read from `PS3_GAME/PARAM.SFO` of the folder, or from webMAN's info line when it shows the id. An entry whose id cannot be read stays among the games, so the worst case is the order of v1.4.2. Images (`.iso`) and the PS2, PS1 and NTFS games are always games.
+- Only the order of the `<I ... />` tags changes, as always: titles, covers and mount paths stay, and the file keeps its size. A list with only games sorts exactly as before (checked on the console's `mygames.xml`).
+- Not run on the console itself yet.
+
 ## v1.4.2
 - The completed mark follows a game back from the NTFS drive to the internal disk. *inFamous* was marked while it was on the drive, then moved back: the new cover on the internal disk had no mark, because the marked one stayed in `/dev_hdd0/tmp/wmtmp/`. Update covers now carries the mark from that leftover cover (a plain disc icon carries nothing). Checked with the real *inFamous* files copied from the console and the real servers: the cover comes out right with the green check.
 - Not run on the console itself yet.

@@ -7,6 +7,7 @@
 #include "covers.h"
 #include "default_rules.h"
 #include "fsx.h"
+#include "isoinfo.h"
 #include "texts.h"
 
 using gfx::Align;
@@ -99,7 +100,7 @@ void App::load() {
     for (const auto& r : sorter::parseRules(kDefaultRules)) rules_.push_back(r);  // user rules win
 
     if (fsx::readFile(env_.xmlPath, xmlText_)) {
-        const auto plan = tasks::planSort(xmlText_, rules_);
+        const auto plan = planSort(xmlText_);
         if (plan) {
             for (const auto& s : plan->segments) {
                 listGames_ += int(s.rows.size());
@@ -191,7 +192,7 @@ void App::enterSort() {
         showMessage(tr(Id::SortTitle), tr(Id::NoList), col::amber, Screen::Home);
         return;
     }
-    plan_ = tasks::planSort(xml, rules_);
+    plan_ = planSort(xml);
     platform::log("sort plan: %lu bytes read, valid=%d, segments=%lu, changed=%d", static_cast<unsigned long>(xml.size()), plan_.has_value(),
                   static_cast<unsigned long>(plan_ ? plan_->segments.size() : 0), plan_ ? plan_->changedSegments : 0);
     if (!plan_ || plan_->segments.empty()) {
@@ -628,6 +629,12 @@ void App::enterCovers() {
 }
 
 // webMAN keeps the placeholder icon of a game that had no cover when it built the list. Link the covers that exist now.
+std::optional<tasks::SortPlan> App::planSort(const std::string& xml) const {
+    // A game folder's title id tells a homebrew from a game: it sits in PS3_GAME/PARAM.SFO.
+    const auto idOf = [this](const std::string& folder) { return isoinfo::sfoTitleId(env_.deviceRoot + folder + "/PS3_GAME/PARAM.SFO"); };
+    return tasks::planSort(xml, rules_, idOf);
+}
+
 void App::linkIcons() {
     iconsLinked_ = 0;
     iconsFailed_ = false;
