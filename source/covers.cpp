@@ -477,7 +477,7 @@ TitleList parseTitleList(const std::string& text) {
         if (eq != 9) continue;  // an id is nine letters and digits; the header line is not one
         const std::string id = line.substr(0, eq);
         if (!std::all_of(id.begin(), id.end(), [](char c) { return std::isupper(static_cast<unsigned char>(c)) || std::isdigit(static_cast<unsigned char>(c)); })) continue;
-        const std::string key = nameKey(line.substr(eq + 3));
+        const std::string key = nameKey(decodeEntities(line.substr(eq + 3)));  // the list writes "&" as "&amp;"
         if (!key.empty()) list.ids[key].push_back(id);
     }
     return list;

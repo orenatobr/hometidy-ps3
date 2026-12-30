@@ -2,6 +2,11 @@
 
 Every release lists what changed here, newest first. The section of a version is its release notes: `tools/release_notes.sh` prints it and `tools/dist.sh` refuses to package a version that has none. The version lives in `VERSION`; the app, `PARAM.SFO`, the package art and the file names (`hometidy_ps3_v<version>.pkg`) all read it, and the tag is `v<version>`.
 
+## v1.5.1
+- Fixed: *Ico & Shadow of the Colossus Collection* had no cover. The console log of 2026-12-30 ended with `covers: no cover online for Ico & Shadow of the Colossus Collection, The (USA) (En,Fr,Es) (Beta) (2011-01-13)`, the only game of 376 without one. The libretro set has no cover for it, so the fallback is GameTDB's title list by name, and that list writes `&` as `&amp;` (`The Ico &amp; Shadow of the Colossus Collection`): the name never matched. The list is now decoded before its titles are compared, which also helps any other title with an `&`. GameTDB has the cover (`BCUS98259`).
+- Seen in the same log: 51 covers added, 324 already right, 51 icons relinked, no failures.
+- Not run on the console itself yet.
+
 ## v1.5.0
 - New: homebrew and emulator ROMs no longer sit among the games. Asked in issue #11 (*"more sorting categories, like homebrews, emulators, etc, because all of those are mixed with ps3 games"*). webMAN puts them in the same list as the PS3 games (or the ROMs in their own `seg_wm_rom_*` lists), so a sort by title mixed *multiMAN* in with the games. Each list is now ordered in three blocks: the **games** first (franchise and release date, as before), then the **homebrew** (A to Z), then the **emulator ROMs**, grouped by system (`ROMS/NES`, `ROMS/SNES`...) and A to Z inside each system.
 - How an entry is told apart: a mount path with a `ROMS` folder is a ROM of the system named by the next folder. An entry in a game folder (`GAMES`, `GAMEZ`, `game`) is a homebrew when its title id is not a retail one: retail ids start with `BL`, `BC` or `NP` (`BLUS30443`, `NPUA80001`), homebrew uses others (`MMCM13537`). The id is read from `PS3_GAME/PARAM.SFO` of the folder, or from webMAN's info line when it shows the id. An entry whose id cannot be read stays among the games, so the worst case is the order of v1.4.2. Images (`.iso`) and the PS2, PS1 and NTFS games are always games.
