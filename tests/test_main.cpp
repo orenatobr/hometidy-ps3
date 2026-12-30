@@ -106,7 +106,7 @@ static void testSeriesOrder() {
              (V{"Silent Hill - Homecoming (USA)", "Silent Hill - Downpour (USA)"}));
     CHECK_EQ(sortTitles({"Tales of Xillia 2 (USA)", "Tales of Xillia (USA)", "Tales of Graces f (USA)",
                          "Tales of Symphonia Chronicles (USA)"}),
-             (V{"Tales of Graces f (USA)", "Tales of Xillia (USA)", "Tales of Symphonia Chronicles (USA)",
+             (V{"Tales of Symphonia Chronicles (USA)", "Tales of Graces f (USA)", "Tales of Xillia (USA)",
                 "Tales of Xillia 2 (USA)"}));
     // whole words only: "god of war ii" must not catch "god of war iii"
     CHECK_EQ(sortTitles({"God of War III", "God of War II", "God of War"}), (V{"God of War", "God of War II", "God of War III"}));
@@ -289,7 +289,19 @@ static void testFranchiseOrder() {
     checkOrder("ps3", {"Legend of Heroes, The - Trails of Cold Steel (USA)", "Legend of Heroes, The - Trails of Cold Steel II"});
     checkOrder("ps3", {"Dragon's Dogma (USA", "Dragon's Dogma - Dark Arisen"});
     checkOrder("ps3", {"Grand Theft Auto - San Andreas", "Grand Theft Auto IV", "Grand Theft Auto V"});
-    checkOrder("ps3", {"Final Fantasy XIII (", "Final Fantasy XIII-2", "Final Fantasy X + X-2"});
+    // the order asked for the console list (goal of 2026-12-27): the games of a franchise in the order of the series
+    checkOrder("ps3", {"Batman - Arkham Asylum", "Batman - Arkham City", "Batman - Arkham Origins"});
+    checkOrder("ps3", {"Devil May Cry 4", "Devil May Cry - HD Collection", "DmC - Devil May Cry"});
+    checkOrder("ps3", {"Dragon Age - Origins", "Dragon Age II", "Dragon Age - Inquisition"});
+    checkOrder("ps3", {"Final Fantasy X + X-2", "Final Fantasy XIII (", "Final Fantasy XIII-2", "Lightning Returns"});
+    checkOrder("ps3", {"Metal Gear Solid - HD Collection", "Metal Gear Solid V - Ground Zeroes",
+                       "Metal Gear Solid V - The Phantom Pain", "Metal Gear Rising"});
+    checkOrder("ps3", {"Ninja Gaiden Sigma (", "Ninja Gaiden Sigma 2", "Ninja Gaiden 3", "Yaiba - Ninja Gaiden Z"});
+    checkOrder("ps3", {"Prince of Persia Trilogy", "Prince of Persia (", "Prince of Persia - The Forgotten Sands"});
+    checkOrder("ps3", {"Resident Evil 5", "Resident Evil 6", "Resident Evil - Revelations (", "Resident Evil - Revelations 2"});
+    checkOrder("ps3", {"Silent Hill - HD Collection", "Silent Hill - Homecoming", "Silent Hill - Downpour"});
+    checkOrder("ps3", {"Sonic & Sega All-Stars Racing", "Sonic & All-Stars Racing Transformed"});
+    checkOrder("ps3", {"Tales of Symphonia Chronicles", "Tales of Graces f", "Tales of Xillia (", "Tales of Xillia 2", "Tales of Zestiria"});
 
     // the same title read from the disc (capitals, a colon) and from the dump name is one series
     const auto r = rules();
