@@ -71,12 +71,12 @@ final fantasy vii               | final fantasy | 1997-09
 final fantasy viii              | final fantasy | 1999-09
 final fantasy ix                | final fantasy | 2000-11
 final fantasy x 2               | final fantasy | 2003-11
-final fantasy x x 2 hd          | final fantasy | 2014-03
+final fantasy x x 2 hd          | final fantasy | 2003-11  # the collection sits with its first games, before XIII
 final fantasy x                 | final fantasy | 2001-12
 final fantasy xii               | final fantasy | 2006-10
+lightning returns               | final fantasy | 2013-11  # before "final fantasy xiii": its title contains that name
 final fantasy xiii 2            | final fantasy | 2012-01
 final fantasy xiii              | final fantasy | 2010-03
-lightning returns               | final fantasy | 2014-02
 final fantasy xiv               | final fantasy | 2013-08
 kingdom hearts hd 1 5           | kingdom hearts | 2014-03
 kingdom hearts hd 2 5           | kingdom hearts | 2014-12
@@ -90,12 +90,12 @@ tales of eternia                | tales of | 2000-12
 tales of rebirth                | tales of | 2004-12
 tales of legendia               | tales of | 2005-08
 tales of the abyss              | tales of | 2006-10
-tales of graces f               | tales of | 2012-03
-tales of xillia 2               | tales of | 2014-08
-tales of xillia                 | tales of | 2013-08
-tales of symphonia chronicles   | tales of | 2014-02
+tales of graces f               | tales of | 2009-12
+tales of xillia 2               | tales of | 2012-11
+tales of xillia                 | tales of | 2011-09
+tales of symphonia chronicles   | tales of | 2004-07
 tales of symphonia              | tales of | 2004-07
-tales of zestiria               | tales of | 2015-10
+tales of zestiria               | tales of | 2015-01
 tales of vesperia               | tales of | 2008-08
 xenosaga episode iii            | xenosaga | 2006-08
 xenosaga episode ii             | xenosaga | 2004-02
@@ -137,6 +137,7 @@ resident evil outbreak file 2   | resident evil | 2005-02
 resident evil outbreak          | resident evil | 2004-03
 resident evil operation raccoon city | resident evil | 2012-03
 resident evil revelations 2     | resident evil | 2015-02
+resident evil revelations       | resident evil | 2013-05
 resident evil 6                 | resident evil | 2012-10
 resident evil 5                 | resident evil | 2009-03
 resident evil 4                 | resident evil | 2005-01
@@ -179,7 +180,7 @@ silent hill 2                   | silent hill | 2001-09
 silent hill origins             | silent hill | 2007-11
 silent hill homecoming          | silent hill | 2008-09
 silent hill shattered memories  | silent hill | 2009-12
-silent hill hd collection       | silent hill | 2012-03
+silent hill hd collection       | silent hill | 2001-09  # SH2 and SH3, before Homecoming
 silent hill downpour            | silent hill | 2012-03
 silent hill                     | silent hill | 1999-01
 castlevania symphony of the night | castlevania | 1997-10
@@ -187,21 +188,28 @@ castlevania lament of innocence | castlevania | 2003-11
 castlevania curse of darkness   | castlevania | 2005-11
 castlevania lords of shadow 2   | castlevania | 2014-02
 castlevania lords of shadow     | castlevania | 2010-10
+metal gear solid hd collection  | metal gear solid | 2001-11  # MGS2 and MGS3 come first in the series
 metal gear solid 4              | metal gear solid | 2008-06
-metal gear solid hd collection  | metal gear solid | 2011-11
 metal gear solid peace walker   | metal gear solid | 2011-11
-metal gear rising               | metal gear solid | 2013-02
+metal gear solid v ground zeroes | metal gear solid | 2014-03
 metal gear solid ground zeroes  | metal gear solid | 2014-03
+metal gear rising               | metal gear solid | 2015-12  # spin-off: after the main line, as asked
 metal gear solid v the phantom pain | metal gear solid | 2015-09
 metal gear solid 3              | metal gear solid | 2004-11
 metal gear solid 2              | metal gear solid | 2001-11
 metal gear solid                | metal gear solid | 1998-10
+ninja gaiden sigma 2            | ninja gaiden | 2009-06
+ninja gaiden sigma              | ninja gaiden | 2007-07
+ninja gaiden 3                  | ninja gaiden | 2012-03
+yaiba ninja gaiden z            | ninja gaiden | 2014-03
 yakuza dead souls               | yakuza | 2012-03
 yakuza 2                        | yakuza | 2008-09
 yakuza 3                        | yakuza | 2010-02
 yakuza 4                        | yakuza | 2011-03
 yakuza 5                        | yakuza | 2015-12
 yakuza                          | yakuza | 2006-09
+sonic sega all stars racing      | sonic racing | 2010-02
+sonic all stars racing transformed | sonic racing | 2012-11
 sonic unleashed                 | sonic | 2008-11
 sonic generations               | sonic | 2011-11
 sonic ultimate genesis collection | sonic | 2009-02
@@ -273,6 +281,7 @@ gran turismo 5                  | gran turismo | 2010-11
 gran turismo 6                  | gran turismo | 2013-12
 mass effect 3                   | mass effect | 2012-03
 mass effect 2                   | mass effect | 2011-01
+mass effect                     | mass effect | 2007-11
 mortal kombat vs dc universe    | mortal kombat | 2008-11
 mortal kombat mythologies       | mortal kombat | 1997-10
 mortal kombat trilogy           | mortal kombat | 1996-10
@@ -304,8 +313,8 @@ prince of persia the forgotten sands | prince of persia | 2010-05
 prince of persia warrior within | prince of persia | 2004-12
 prince of persia the two thrones | prince of persia | 2005-12
 prince of persia the sands of time | prince of persia | 2003-11
-prince of persia trilogy        | prince of persia | 2010-12
-prince of persia classic trilogy | prince of persia | 2010-12
+prince of persia trilogy        | prince of persia | 2008-01  # the three first games, before the 2008 reboot
+prince of persia classic trilogy | prince of persia | 2008-01
 prince of persia                | prince of persia | 2008-12
 crash bash                      | crash bandicoot | 2000-12
 ctr crash team racing           | crash bandicoot | 1999-10
