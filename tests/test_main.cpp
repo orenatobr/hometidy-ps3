@@ -1958,6 +1958,8 @@ static const char* const kTitleList =
     "BLES01329 = The Elder Scrolls V: Skyrim\r\n"
     "BLUS30866 = The Elder Scrolls V Skyrim\r\n"
     "BLUS12345 = Ratchet & Clank: Into the Nexus\r\n"
+    "BCUS98259 = The Ico &amp; Shadow of the Colossus Collection\r\n"
+    "BCUS90190 = The Ico &amp; Shadow of the Colossus Collection\r\n"
     "not a title line\r\n";
 
 static void testTitleListNames() {
@@ -1968,6 +1970,9 @@ static void testTitleListNames() {
     CHECK_EQ(covers::titleIdsByName(list, "Evil Within, The (USA) (En,Fr,Es)"), (V{"BLUS31374", "BLES01916"}));
     CHECK_EQ(covers::titleIdsByName(list, "Elder Scrolls V, The - Skyrim (USA, Asia) (En,Fr,Es)"), (V{"BLUS30866", "BLES01329"}));
     CHECK_EQ(covers::titleIdsByName(list, "Ratchet & Clank - Into the Nexus (USA)"), (V{"BLUS12345"}));
+    // The list writes "&" as "&amp;"; the dump name has a plain "&", a trailing ", The" and a beta date.
+    CHECK_EQ(covers::titleIdsByName(list, "Ico & Shadow of the Colossus Collection, The (USA) (En,Fr,Es) (Beta) (2011-01-13)"),
+             (V{"BCUS98259", "BCUS90190"}));
     // a compilation disc is listed under its first game: tried after the title as written
     CHECK_EQ(covers::titleIdsByName(list, "Final Fantasy X + X-2 - HD Remaster (USA, Canada) (En,Fr,De,Es,It)"),
              (V{"BCAS20309", "BLUS31211", "BLES01880"}));
