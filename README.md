@@ -21,6 +21,8 @@ It runs on the console, with the controller. No computer needed. There is a sibl
 
 Needs a console with custom firmware and webMAN MOD (written for the setup of the author: Evilnat 4.92.x). The app is in US English.
 
+The icon is in the **PlayStation Network** column of the XMB, not in the Game column: its package category is `HM` (the firmware lists that category there), so it is not mixed with your PS3 and PSN games when you group the game column by category. If it does not move after an update, restart the XMB or the console.
+
 ## How it works
 
 | Job | What it touches | Safety |
