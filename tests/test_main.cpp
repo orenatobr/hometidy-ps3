@@ -3004,8 +3004,9 @@ static void testBootSync() {
 
 // ------------------------------------------------------------------- pkg --
 
-// PARAM.SFO CATEGORY of the package. It has to be HG (HDD game): the XMB only lists an app in the Game column with a game
-// category, and SF (tried in 1.7.2) made the icon disappear from the console altogether.
+// PARAM.SFO CATEGORY of the package, checked on the console (the XMB rules are in category_game.xml and category_psn.xml):
+// HG puts the app in the PS3 games group with the PSN games; SF hides it from the XMB (1.7.2); a made-up code shows it as
+// "Unknown" with "Incompatible data" and it does not open (1.7.5); HM lists it in the PlayStation Network column and it opens.
 static void testPackageCategory() {
     std::string sfo;
     CHECK(fsx::readFile("pkg/sfo.xml", sfo));
@@ -3017,7 +3018,7 @@ static void testPackageCategory() {
     cat.erase(std::remove_if(cat.begin(), cat.end(), [](char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; }), cat.end());
     static const char* const valid[] = {"GD", "DG", "HG", "AM", "AP", "AS", "AT", "AV", "BV", "WT", "HM", "CB", "SF", "2P", "2G", "1P", "PP", "MN", "PE", "2D", "SD", "MS"};
     CHECK(std::find(std::begin(valid), std::end(valid), cat) != std::end(valid));
-    CHECK_EQ(cat, std::string("HG"));  // not SF: the icon vanished from the XMB
+    CHECK_EQ(cat, std::string("HM"));  // not HG (mixed with PSN games), not SF (vanishes), not a made-up code (does not open)
 }
 
 int main() {
