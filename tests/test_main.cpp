@@ -3002,6 +3002,24 @@ static void testBootSync() {
     }
 }
 
+// ------------------------------------------------------------------- pkg --
+
+// PARAM.SFO CATEGORY of the package: the codes the PS3 (and RPCS3, which validates the same list) accept. HG is the
+// HDD game group that PSN games share, and the app is not one of them.
+static void testPackageCategory() {
+    std::string sfo;
+    CHECK(fsx::readFile("pkg/sfo.xml", sfo));
+    const auto at = sfo.find("name=\"CATEGORY\"");
+    CHECK(at != std::string::npos);
+    const auto open = sfo.find('>', at);
+    const auto close = sfo.find("</value>", open);
+    std::string cat = sfo.substr(open + 1, close - open - 1);
+    cat.erase(std::remove_if(cat.begin(), cat.end(), [](char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; }), cat.end());
+    static const char* const valid[] = {"GD", "DG", "HG", "AM", "AP", "AS", "AT", "AV", "BV", "WT", "HM", "CB", "SF", "2P", "2G", "1P", "PP", "MN", "PE", "2D", "SD", "MS"};
+    CHECK(std::find(std::begin(valid), std::end(valid), cat) != std::end(valid));
+    CHECK_EQ(cat, std::string("SF"));
+}
+
 int main() {
     testNormalize();
     testCleanTitle();
@@ -3060,6 +3078,7 @@ int main() {
     testClockText();
     testBootFlag();
     testBootSync();
+    testPackageCategory();
     if (g_failed) {
         std::printf("%d check(s) failed\n", g_failed);
         return 1;
