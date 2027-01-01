@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
+#include <atomic>
 #include <thread>
 
 #include <functional>
@@ -10,6 +11,7 @@
 
 #include "badge.h"
 #include "covers.h"
+#include "ntp_udp.h"
 #include "fsx.h"
 #include "platform.h"
 #include "sha1.h"
@@ -18,6 +20,9 @@ namespace platform {
 namespace {
 std::string g_root;
 FILE* g_log = nullptr;
+ntp::Clock g_clock;
+std::atomic<bool> g_stopClock{false};
+std::thread g_clockThread;
 }  // namespace
 
 Env init() {
@@ -157,6 +162,8 @@ std::unique_ptr<http::Client> makeHttp(const Env& env) {
 }
 
 void shutdown() {
+    g_stopClock = true;
+    if (g_clockThread.joinable()) g_clockThread.join();
     if (g_log) std::fclose(g_log);
     g_log = nullptr;
 }
@@ -170,12 +177,34 @@ std::vector<std::uint8_t> fontBytes(bool bold) {
     return bytes;
 }
 
-std::string timestamp() {
-    const std::time_t t = std::time(nullptr);
-    char buf[32];
-    std::strftime(buf, sizeof buf, "%Y%m%d_%H%M%S", std::localtime(&t));
-    return buf;
+long long rawUnixMs() {
+    const auto now = std::chrono::system_clock::now().time_since_epoch();
+    return std::chrono::duration_cast<std::chrono::milliseconds>(now).count();
 }
+
+const ntp::Clock& clock() { return g_clock; }
+
+// HOMETIDY_TZ (minutes east of UTC, standard time) stands for the console's time zone; without it the computer's zone.
+ntp::Local localNow() {
+    const std::time_t t = std::time(nullptr);
+    std::tm tmv{};
+    localtime_r(&t, &tmv);
+    const char* forced = std::getenv("HOMETIDY_TZ");
+    const int zone = forced ? std::atoi(forced) : int(tmv.tm_gmtoff / 60) - (tmv.tm_isdst > 0 ? 60 : 0);
+    return ntp::toLocal(g_clock.utcMs(rawUnixMs()) / 1000, zone, tmv.tm_isdst > 0);
+}
+
+// The preview only reaches the network when HOMETIDY_NTP is set.
+void startClock() {
+    if (!std::getenv("HOMETIDY_NTP") || g_clockThread.joinable()) return;
+    g_clockThread = std::thread([] {
+        const auto net = ntp::makeUdpTransport();
+        ntp::run(*net, rawUnixMs, g_clock, [] { return g_stopClock.load(); }, [](int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); },
+                 [](const std::string& line) { log("%s", line.c_str()); });
+    });
+}
+
+std::string timestamp() { return ntp::stamp(localNow()); }
 
 void sleepMs(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
 

@@ -1,5 +1,9 @@
 // Host-side tests for the pure logic (no console needed). Run with tests/run.sh.
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -7,6 +11,7 @@
 #include <cstring>
 #include <map>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "app.h"
@@ -20,7 +25,10 @@
 #include "isoinfo.h"
 #include "library.h"
 #include "mygames.h"
+#include "ntp.h"
+#include "ntp_udp.h"
 #include "platform.h"
+#include "refresh.h"
 #include "sha1.h"
 #include "sorter.h"
 #include "tasks.h"
@@ -2161,6 +2169,577 @@ static void testNtfsApp() {
     CHECK(!tasks::isDiscIcon(wm + "/Moved (USA).PNG"));
 }
 
+// ------------------------------------------------------------------- ntp --
+
+// NTP timestamp (seconds since 1900 in the high word, binary fraction in the low word) of a unix time in ms.
+static void putNtp(std::uint8_t* out, long long unixMs) {
+    const std::uint64_t secs = std::uint64_t(unixMs / 1000) + 2208988800ULL;
+    const std::uint64_t frac = (std::uint64_t(unixMs % 1000) << 32) / 1000;
+    for (int i = 0; i < 4; ++i) out[i] = std::uint8_t(secs >> (24 - 8 * i));
+    for (int i = 0; i < 4; ++i) out[4 + i] = std::uint8_t(frac >> (24 - 8 * i));
+}
+
+// What an honest server sends back: it received the request at t2 and answered at t3.
+static Bytes ntpReply(const ntp::Packet& req, long long t2, long long t3, int li = 0, int version = 4, int mode = 4, int stratum = 2) {
+    Bytes r(ntp::kPacketSize, 0);
+    r[0] = std::uint8_t(li << 6 | version << 3 | mode);
+    r[1] = std::uint8_t(stratum);
+    std::memcpy(&r[24], &req[40], 8);  // originate = the client's transmit timestamp
+    putNtp(&r[32], t2);
+    putNtp(&r[40], t3);
+    return r;
+}
+
+static void testNtpPacket() {
+    const long long t1 = 1798804800123LL;  // 2027-01-01 12:00:00.123 UTC on the console clock
+    const ntp::Packet req = ntp::makeRequest(t1);
+    CHECK_EQ(int(req[0]), 0x23);  // LI 0, version 4, mode 3 (client)
+    // the transmit timestamp reads back as t1 within a millisecond
+    std::uint64_t secs = 0;
+    for (int i = 0; i < 4; ++i) secs = secs << 8 | req[40 + i];
+    CHECK_EQ(static_cast<long long>(secs) - 2208988800LL, t1 / 1000);
+
+    // the server is 2 s ahead, the trip takes 40 ms each way and the server needs 10 ms
+    const long long offset = 2000, oneWay = 40;
+    const long long t2 = t1 + offset + oneWay, t3 = t2 + 10, t4 = t1 + 2 * oneWay + 10;
+    const auto s = ntp::readReply(ntpReply(req, t2, t3), req, t4);
+    CHECK(s.has_value());
+    if (s) {
+        CHECK(std::llabs(s->offsetMs - offset) <= 1);
+        CHECK(std::llabs(s->delayMs - 2 * oneWay) <= 1);
+        CHECK_EQ(s->stratum, 2);
+    }
+    // a clock that is behind
+    const auto b = ntp::readReply(ntpReply(req, t1 - 5000 + 20, t1 - 5000 + 25), req, t1 + 45);
+    CHECK(b.has_value() && std::llabs(b->offsetMs + 5000) <= 1);
+}
+
+static void testNtpRefusesBadReplies() {
+    const long long t1 = 1798804800000LL;
+    const ntp::Packet req = ntp::makeRequest(t1);
+    const long long t4 = t1 + 50;
+    const auto good = [&]() { return ntpReply(req, t1 + 20, t1 + 25); };
+    CHECK(ntp::readReply(good(), req, t4).has_value());
+
+    Bytes shortReply = good();
+    shortReply.resize(47);
+    CHECK(!ntp::readReply(shortReply, req, t4));
+    CHECK(!ntp::readReply({}, req, t4));
+    CHECK(!ntp::readReply(ntpReply(req, t1 + 20, t1 + 25, 0, 4, 3), req, t4));   // mode 3: a client, not a server
+    CHECK(!ntp::readReply(ntpReply(req, t1 + 20, t1 + 25, 0, 4, 5), req, t4));   // broadcast
+    CHECK(!ntp::readReply(ntpReply(req, t1 + 20, t1 + 25, 3), req, t4));         // server not synchronized
+    CHECK(!ntp::readReply(ntpReply(req, t1 + 20, t1 + 25, 0, 2), req, t4));      // version 2
+    CHECK(!ntp::readReply(ntpReply(req, t1 + 20, t1 + 25, 0, 4, 4, 0), req, t4));   // kiss-o'-death
+    CHECK(!ntp::readReply(ntpReply(req, t1 + 20, t1 + 25, 0, 4, 4, 16), req, t4));  // stratum 16: unsynchronized
+    CHECK(ntp::readReply(ntpReply(req, t1 + 20, t1 + 25, 0, 3), req, t4).has_value());  // version 3 servers exist
+
+    Bytes noTime = good();
+    std::memset(&noTime[40], 0, 8);  // no transmit timestamp
+    CHECK(!ntp::readReply(noTime, req, t4));
+
+    // an answer to another request (or forged without seeing ours)
+    const ntp::Packet other = ntp::makeRequest(t1 + 7);
+    CHECK(!ntp::readReply(ntpReply(other, t1 + 20, t1 + 25), req, t4));
+
+    // the server says it held the request longer than the whole trip took: the clocks are inconsistent, refused
+    CHECK(!ntp::readReply(ntpReply(req, t1 + 20, t1 + 500), req, t4));
+}
+
+static void testNtpEra() {
+    // 2040 is past the 2036 rollover of the 32-bit seconds: the reading must not jump back to 1904
+    const long long t1 = 2208988800000LL + 4294967296000LL / 2 + 1000000LL;  // well into era 1 on the local clock (year 2037+)
+    const ntp::Packet req = ntp::makeRequest(t1);
+    const auto s = ntp::readReply(ntpReply(req, t1 + 1020, t1 + 1025), req, t1 + 50);
+    CHECK(s.has_value() && std::llabs(s->offsetMs - 997) <= 2);  // (1020 + 975) / 2
+}
+
+static long long at(const char* iso) {  // the tests below name the instants in UTC: "2027-03-14T07:00:00"
+    int y, mo, d, h, mi, s;
+    std::sscanf(iso, "%d-%d-%dT%d:%d:%d", &y, &mo, &d, &h, &mi, &s);
+    // days from civil (proleptic Gregorian), the same maths as the code under test but written independently
+    y -= mo <= 2;
+    const long long era = (y >= 0 ? y : y - 399) / 400;
+    const long long yoe = y - era * 400;
+    const long long doy = (153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    const long long doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return ((era * 146097 + doe - 719468) * 24 + h) * 3600 + mi * 60 + s;
+}
+
+static void testZoneDaylightSaving() {
+    CHECK_EQ(at("2027-01-01T12:00:00"), 1798804800LL);  // the helper agrees with known values
+
+    // US Eastern, UTC-5: second Sunday of March 02:00 (07:00 UTC), first Sunday of November 02:00 daylight (06:00 UTC)
+    const int est = -300;
+    CHECK(!ntp::toLocal(at("2027-01-01T12:00:00"), est, false).dst);
+    CHECK(ntp::toLocal(at("2027-07-01T12:00:00"), est, false).dst);
+    CHECK(!ntp::toLocal(at("2027-03-14T06:59:59"), est, false).dst);
+    CHECK(ntp::toLocal(at("2027-03-14T07:00:00"), est, false).dst);
+    CHECK(ntp::toLocal(at("2027-11-07T05:59:59"), est, false).dst);
+    CHECK(!ntp::toLocal(at("2027-11-07T06:00:00"), est, false).dst);
+    CHECK_EQ(ntp::toLocal(at("2027-07-01T12:00:00"), est, false).offsetMinutes, -240);
+    CHECK_EQ(ntp::toLocal(at("2027-01-01T12:00:00"), est, true).offsetMinutes, -300);  // the date wins over the console switch
+    CHECK(ntp::toLocal(at("2027-07-01T12:00:00"), est, false).region == ntp::Region::Us);
+
+    // European Union: last Sunday of March and October at 01:00 UTC, in every zone
+    for (const int zone : {0, 60, 120}) {
+        CHECK(!ntp::toLocal(at("2027-03-28T00:59:59"), zone, false).dst);
+        CHECK(ntp::toLocal(at("2027-03-28T01:00:00"), zone, false).dst);
+        CHECK(ntp::toLocal(at("2027-10-31T00:59:59"), zone, false).dst);
+        CHECK(!ntp::toLocal(at("2027-10-31T01:00:00"), zone, false).dst);
+    }
+    CHECK_EQ(ntp::toLocal(at("2027-07-01T12:00:00"), 60, false).offsetMinutes, 120);
+
+    // South-east Australia (UTC+10): first Sunday of October 02:00 to first Sunday of April 03:00, across the new year
+    CHECK(!ntp::toLocal(at("2027-10-02T15:59:59"), 600, false).dst);
+    CHECK(ntp::toLocal(at("2027-10-02T16:00:00"), 600, false).dst);
+    CHECK(ntp::toLocal(at("2027-12-31T23:59:59"), 600, false).dst);
+    CHECK(ntp::toLocal(at("2027-01-01T12:00:00"), 600, false).dst);
+    CHECK(ntp::toLocal(at("2027-04-03T15:59:59"), 600, false).dst);
+    CHECK(!ntp::toLocal(at("2027-04-03T16:00:00"), 600, false).dst);
+    CHECK(!ntp::toLocal(at("2027-07-01T12:00:00"), 600, false).dst);
+
+    // New Zealand (UTC+12): last Sunday of September to first Sunday of April
+    CHECK(!ntp::toLocal(at("2027-09-25T13:59:59"), 720, false).dst);
+    CHECK(ntp::toLocal(at("2027-09-25T14:00:00"), 720, false).dst);
+    CHECK(ntp::toLocal(at("2027-04-03T13:59:59"), 720, false).dst);
+    CHECK(!ntp::toLocal(at("2027-04-03T14:00:00"), 720, false).dst);
+
+    // a zone with no known rule (Brasilia, UTC-3) follows the console switch
+    CHECK(ntp::regionFor(-180) == ntp::Region::None);
+    CHECK(!ntp::toLocal(at("2027-01-01T12:00:00"), -180, false).dst);
+    CHECK_EQ(ntp::toLocal(at("2027-01-01T12:00:00"), -180, false).offsetMinutes, -180);
+    CHECK_EQ(ntp::toLocal(at("2027-01-01T12:00:00"), -180, true).offsetMinutes, -120);
+    CHECK(ntp::toLocal(at("2027-07-01T12:00:00"), -180, true).region == ntp::Region::None);
+
+    // half-hour zone: India, UTC+5:30
+    CHECK_EQ(ntp::toLocal(at("2027-06-15T03:04:05"), 330, false).offsetMinutes, 330);
+    CHECK_EQ(ntp::stamp(ntp::toLocal(at("2027-06-15T03:04:05"), 330, false)), std::string("20270615_083405"));
+    CHECK_EQ(ntp::display(ntp::toLocal(at("2027-06-15T03:04:05"), 330, false)), std::string("2027-06-15 08:34"));
+    CHECK_EQ(ntp::offsetText(330), std::string("UTC+05:30"));
+    CHECK_EQ(ntp::offsetText(-180), std::string("UTC-03:00"));
+    CHECK_EQ(ntp::offsetText(0), std::string("UTC+00:00"));
+    // the local clock crosses midnight and the year with the offset
+    CHECK_EQ(ntp::stamp(ntp::toLocal(at("2027-12-31T23:59:59"), 60, false)), std::string("20280101_005959"));
+    CHECK_EQ(ntp::stamp(ntp::toLocal(at("2027-01-01T01:00:00"), -300, false)), std::string("20261231_200000"));
+    CHECK_EQ(std::string(ntp::regionName(ntp::Region::Eu)), std::string("EU"));
+    CHECK_EQ(std::string(ntp::regionName(ntp::Region::None)), std::string(""));
+}
+
+// A transport that answers from a script; it keeps the requests to check the flow.
+class FakeNtp : public ntp::Transport {
+public:
+    std::map<std::string, long long> offsetOf;   // host -> how far ahead its clock is (absent: no answer)
+    std::map<std::string, int> tripMs;           // host -> round trip (default 30)
+    std::vector<std::string> asked;
+    long long* now = nullptr;                    // the console clock, advanced by the trip
+    bool forge = false;                          // answer with a reply to another request
+    Bytes exchange(const std::string& host, const ntp::Packet& req, int) override {
+        asked.push_back(host);
+        const auto it = offsetOf.find(host);
+        if (it == offsetOf.end()) return {};
+        const int trip = tripMs.count(host) ? tripMs[host] : 30;
+        const long long t1 = *now;
+        *now += trip;
+        const long long t2 = t1 + it->second + trip / 2;
+        ntp::Packet used = req;
+        if (forge) used = ntp::makeRequest(t1 + 1);
+        return ntpReply(used, t2, t2);
+    }
+};
+
+static void testNtpSync() {
+    long long now = 1798804800000LL;
+    FakeNtp net;
+    net.now = &now;
+    const auto raw = [&]() { return now; };
+    ntp::Clock clock;
+    CHECK(!clock.synced());
+    CHECK_EQ(clock.utcMs(123), 123LL);  // not synced: the console clock as it is
+
+    // the first server is down, the second answers: 3 queries to the first, then the second
+    net.offsetOf["b.test"] = 90000;
+    const ntp::SyncResult r = ntp::syncOnce(net, raw, clock, {"a.test", "b.test", "c.test"});
+    CHECK(r.ok);
+    CHECK_EQ(r.server, 1);
+    CHECK(std::llabs(r.offsetMs - 90000) <= 2);
+    CHECK(clock.synced());
+    CHECK_EQ(clock.server(), 1);
+    CHECK(std::llabs(clock.utcMs(1000) - 91000) <= 2);
+    CHECK_EQ(int(std::count(net.asked.begin(), net.asked.end(), std::string("a.test"))), 3);
+    CHECK_EQ(int(std::count(net.asked.begin(), net.asked.end(), std::string("c.test"))), 0);  // never needed
+
+    // a server that answers is asked up to three times and the shortest trip wins
+    FakeNtp two;
+    two.now = &now;
+    two.offsetOf["x.test"] = -4000;
+    ntp::Clock c2;
+    const auto r2 = ntp::syncOnce(two, raw, c2, {"x.test"});
+    CHECK(r2.ok && r2.queries == 3 && r2.delayMs <= 30);
+
+    // an answer that took over 5 s is ignored, and so is a forged one
+    FakeNtp slow;
+    slow.now = &now;
+    slow.offsetOf["s.test"] = 1000;
+    slow.tripMs["s.test"] = 6000;
+    ntp::Clock c3;
+    CHECK(!ntp::syncOnce(slow, raw, c3, {"s.test"}).ok);
+    CHECK(!c3.synced());
+    FakeNtp forged;
+    forged.now = &now;
+    forged.offsetOf["f.test"] = 1000;
+    forged.forge = true;
+    CHECK(!ntp::syncOnce(forged, raw, c3, {"f.test"}).ok);
+
+    // nobody answers: the clock keeps what it had
+    FakeNtp none;
+    none.now = &now;
+    CHECK(!ntp::syncOnce(none, raw, clock, {"a.test", "b.test"}).ok);
+    CHECK(clock.synced());
+    CHECK(std::llabs(clock.offsetMs() - 90000) <= 2);
+    CHECK(!ntp::servers().empty());
+}
+
+static void testNtpSchedule() {
+    CHECK_EQ(ntp::nextDelaySeconds(true, 0), 3600);
+    CHECK_EQ(ntp::nextDelaySeconds(true, 5), 3600);
+    CHECK_EQ(ntp::nextDelaySeconds(false, 1), 30);
+    CHECK_EQ(ntp::nextDelaySeconds(false, 2), 60);
+    CHECK_EQ(ntp::nextDelaySeconds(false, 3), 120);
+    CHECK_EQ(ntp::nextDelaySeconds(false, 5), 480);
+    CHECK_EQ(ntp::nextDelaySeconds(false, 6), 600);
+    CHECK_EQ(ntp::nextDelaySeconds(false, 60), 600);
+
+    // the worker: no network for the first two rounds, then it syncs, then it waits an hour and syncs again
+    long long now = 1798804800000LL;
+    FakeNtp net;
+    net.now = &now;
+    ntp::Clock clock;
+    long long slept = 0;
+    int rounds = 0;
+    std::vector<std::string> log;
+    const auto sleeper = [&](int ms) {
+        slept += ms;
+        now += ms;
+    };
+    const auto stop = [&]() { return rounds >= 4; };
+    // count a round each time the worker is about to query: a round asks at least one host
+    struct Counting : ntp::Transport {
+        FakeNtp& inner;
+        int& rounds;
+        int calls = 0;
+        Counting(FakeNtp& n, int& r) : inner(n), rounds(r) {}
+        Bytes exchange(const std::string& h, const ntp::Packet& p, int t) override {
+            if (calls++ % 3 == 0) {  // first query of a round (3 per server when nobody answers)
+                ++rounds;
+                if (rounds == 3) inner.offsetOf["pool"] = 7000;  // the network comes back at the third round
+            }
+            return inner.exchange(h, p, t);
+        }
+    } counting(net, rounds);
+    ntp::run(counting, [&]() { return now; }, clock, stop, sleeper, [&](const std::string& l) { log.push_back(l); }, {"pool"});
+    CHECK(clock.synced());
+    CHECK(std::llabs(clock.offsetMs() - 7000) <= 2);
+    CHECK(slept >= (30 + 60) * 1000LL + 3600 * 1000LL);  // two failures backed off, then an hour after the success
+    CHECK(!log.empty());
+    // an already-true stop ends the loop without a query
+    FakeNtp idle;
+    idle.now = &now;
+    ntp::Clock c2;
+    ntp::run(idle, [&]() { return now; }, c2, []() { return true; }, sleeper, {}, {"pool"});
+    CHECK(idle.asked.empty());
+}
+
+// A UDP "server" on the loopback: answers one request like an honest NTP server whose clock is `ahead` ms ahead,
+// from its own port or (spoof) from another socket.
+static int udpServer(int& port, int& spare) {
+    const int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    a.sin_port = 0;
+    bind(fd, reinterpret_cast<sockaddr*>(&a), sizeof a);
+    socklen_t len = sizeof a;
+    getsockname(fd, reinterpret_cast<sockaddr*>(&a), &len);
+    port = ntohs(a.sin_port);
+    spare = socket(AF_INET, SOCK_DGRAM, 0);  // another port on the same address, for the forged answer
+    return fd;
+}
+
+static void testNtpUdp() {
+    int port = 0, spare = -1;
+    const int server = udpServer(port, spare);
+    long long ahead = 0;
+    bool spoof = false;
+    const auto serve = [&](int times) {
+      for (int i = 0; i < times; ++i) {
+        std::uint8_t buf[512];
+        sockaddr_in from{};
+        socklen_t len = sizeof from;
+        const ssize_t n = recvfrom(server, buf, sizeof buf, 0, reinterpret_cast<sockaddr*>(&from), &len);
+        if (n != ssize_t(ntp::kPacketSize)) continue;
+        ntp::Packet req;
+        std::memcpy(req.data(), buf, req.size());
+        struct timespec ts;
+        clock_gettime(CLOCK_REALTIME, &ts);
+        const long long now = ts.tv_sec * 1000LL + ts.tv_nsec / 1000000 + ahead;
+        const Bytes reply = ntpReply(req, now, now);
+        sendto(spoof ? spare : server, reply.data(), reply.size(), 0, reinterpret_cast<sockaddr*>(&from), len);
+      }
+    };
+    const auto rawNow = []() {
+        struct timespec ts;
+        clock_gettime(CLOCK_REALTIME, &ts);
+        return ts.tv_sec * 1000LL + ts.tv_nsec / 1000000;
+    };
+
+    auto net = ntp::makeUdpTransport(port);
+    ahead = 3600000;  // the "server" is one hour ahead
+    std::thread t1(serve, 3);
+    ntp::Clock clock;
+    const auto r = ntp::syncOnce(*net, rawNow, clock, {"127.0.0.1"});  // three queries, the shortest trip wins
+    t1.join();
+    CHECK(r.ok && r.queries >= 1);
+    CHECK(std::llabs(clock.offsetMs() - 3600000) < 200);
+
+    // an answer from another port is not ours: ignored, and the wait ends without a clock
+    spoof = true;
+    std::thread t2(serve, 1);
+    const ntp::Packet req = ntp::makeRequest(rawNow());
+    CHECK(net->exchange("127.0.0.1", req, 300).empty());
+    t2.join();
+
+    // nothing listens on the address: no answer, no crash
+    auto dead = ntp::makeUdpTransport(port + 1 > 65535 ? 9 : port + 1);
+    CHECK(dead->exchange("127.0.0.1", req, 200).empty());
+    CHECK(net->exchange("999.999.999.999.invalid", req, 100).empty());
+    close(server);
+    close(spare);
+}
+
+// ---------------------------------------------------------------- refresh --
+
+// webMAN's web server, as far as the refresh sees it: answers after a few steps, or not at all.
+class FakeWebman : public http::Client {
+public:
+    int httpStatus = 200;
+    bool unreachable = false;
+    int answerAfter = 3;
+    std::vector<std::string> requested;
+    void start(const std::string& url, std::size_t) override {
+        requested.push_back(url);
+        steps_ = 0;
+        state_ = unreachable ? http::State::Failed : http::State::Running;
+    }
+    void startHead(const std::string&) override {}
+    http::State step() override {
+        if (state_ == http::State::Running && ++steps_ >= answerAfter) state_ = http::State::Done;
+        return state_;
+    }
+    http::Progress progress() const override { return {}; }
+    int status() const override { return httpStatus; }
+    std::string header(const std::string&) const override { return ""; }
+    std::string error() const override { return "connection refused"; }
+    Bytes take() override { return {}; }
+    void cancel() override { state_ = http::State::Idle; }
+
+private:
+    http::State state_ = http::State::Idle;
+    int steps_ = 0;
+};
+
+struct RefreshWorld {
+    std::string dir, xmlPath;
+    long long clock = 0;
+    RefreshWorld(const char* name, const std::string& xml) {
+        dir = tempDir(name);
+        xmlPath = dir + "/mygames.xml";
+        touch(xmlPath, xml);
+    }
+    refresh::Config config() {
+        refresh::Config c;
+        c.xmlPath = xmlPath;
+        c.backupDir = dir + "/backup";
+        c.stamp = "20270101_120000";
+        c.rules = rules();
+        c.nowMs = [this]() { return clock; };
+        c.coverOf = [this](const std::string& base) -> std::string {
+            for (const char* ext : {".png"}) {
+                if (fsx::exists(dir + base + ext)) return base + ext;
+            }
+            return "";
+        };
+        return c;
+    }
+    // Runs the refresher in 100 ms frames; `events` maps a time (ms) to what webMAN does to the file then.
+    void run(refresh::Refresher& r, const std::map<long long, std::function<void()>>& events, long long limitMs = 300000) {
+        auto next = events.begin();
+        while (!r.done() && clock < limitMs) {
+            clock += 100;
+            while (next != events.end() && next->first <= clock) (next++)->second();
+            r.step();
+        }
+    }
+    std::string text() const {
+        std::string t;
+        fsx::readFile(xmlPath, t);
+        return t;
+    }
+};
+
+// A list like webMAN writes after a refresh: new keys, its own order.
+static std::string webmanList(const std::vector<std::pair<std::string, std::string>>& games) {
+    std::string defs, order;
+    int i = 0;
+    for (const auto& g : games) {
+        char key[8];
+        std::snprintf(key, sizeof key, "%04d", i++);
+        defs += entry(key, g.first, g.second);
+        order += tag(key);
+    }
+    return "<X><V id=\"seg_wm_ps3_items\"><A>" + defs + "</A><I>" + order + "</I></V></X>";
+}
+
+static void testRefreshAddsRemovesAndSorts() {
+    // before: sorted. The user adds Infamous 2 and Alpha Protocol and deletes Zeta; webMAN lists them its own way
+    const std::string sortedBefore = webmanList({{"Alpha Protocol (USA)", "Alpha Protocol (USA)"}, {"Infamous (USA)", "Infamous (USA)"}, {"Zeta (USA)", "Zeta (USA)"}});
+    const std::string fresh = webmanList({{"Infamous 2 (USA)", "Infamous 2 (USA)"}, {"Zeta Two (USA)", "Zeta Two (USA)"}, {"Infamous (USA)", "Infamous (USA)"}, {"Alpha Protocol (USA)", "Alpha Protocol (USA)"}});
+    RefreshWorld w("refresh1", sortedBefore);
+    FakeWebman web;
+    refresh::Refresher r(web, w.config());
+    CHECK(r.phase() == refresh::Phase::Asking);
+    CHECK_EQ(int(web.requested.size()), 1);
+    CHECK_EQ(web.requested[0], std::string("http://127.0.0.1/refresh.ps3"));
+    CHECK(fsx::exists(w.dir + "/backup/mygames_20270101_120000_before_refresh.xml"));
+    w.run(r, {{1000, [&]() { touch(w.xmlPath, fresh); }}});
+    CHECK(r.phase() == refresh::Phase::Done);
+    CHECK(r.failure() == refresh::Failure::None);
+    const auto list = mygames::List::parse(w.text());
+    CHECK(list.has_value());
+    std::vector<std::string> titles;
+    if (list) {
+        for (const auto& g : list->segments()[0].games) titles.push_back(g.title);
+    }
+    CHECK_EQ(titles, (std::vector<std::string>{"Alpha Protocol (USA)", "Infamous (USA)", "Infamous 2 (USA)", "Zeta Two (USA)"}));
+    const refresh::Summary& s = r.summary();
+    CHECK_EQ(s.added, 2);  // Infamous 2 and Zeta Two: new files
+    CHECK_EQ(s.removed, 1);
+    CHECK_EQ(s.addedTitles, (std::vector<std::string>{"Infamous 2", "Zeta Two"}));  // as the sort preview names them
+    CHECK_EQ(s.removedTitles, (std::vector<std::string>{"Zeta"}));
+    CHECK(s.moved > 0);
+    CHECK(s.recheckOk);
+    CHECK(fsx::exists(s.beforePath));
+    CHECK(fsx::exists(s.backupPath));
+    std::string kept;
+    CHECK(fsx::readFile(s.beforePath, kept) && kept == sortedBefore);  // the list as it was before webMAN touched it
+    CHECK(fsx::readFile(s.backupPath, kept) && kept == fresh);         // and as webMAN wrote it, before the sort
+}
+
+static void testRefreshWaitsForTheRewrite() {
+    const std::string before = webmanList({{"Alpha (USA)", "Alpha (USA)"}, {"Gamma (USA)", "Gamma (USA)"}});
+    const std::string fresh = webmanList({{"Gamma (USA)", "Gamma (USA)"}, {"Beta (USA)", "Beta (USA)"}, {"Alpha (USA)", "Alpha (USA)"}});
+    RefreshWorld w("refresh2", before);
+    FakeWebman web;
+    refresh::Refresher r(web, w.config());
+    // webMAN answers at once and rewrites the file 6 s later, first as a half-written file, then complete
+    w.run(r, {{6000, [&]() { touch(w.xmlPath, fresh.substr(0, fresh.size() / 2)); }}, {7500, [&]() { touch(w.xmlPath, fresh); }}});
+    CHECK(r.phase() == refresh::Phase::Done);
+    CHECK(r.elapsedMs() >= 10000);  // it did not settle for the unchanged list, nor for the half-written one
+    const auto list = mygames::List::parse(w.text());
+    CHECK(list.has_value() && list->segments()[0].games.size() == 3);
+    if (list) CHECK_EQ(list->segments()[0].games[1].title, std::string("Beta (USA)"));
+    CHECK_EQ(r.summary().added, 1);
+    CHECK_EQ(r.summary().removed, 0);
+}
+
+static void testRefreshNothingNew() {
+    const std::string sorted = webmanList({{"Alpha (USA)", "Alpha (USA)"}, {"Beta (USA)", "Beta (USA)"}});
+    RefreshWorld w("refresh3", sorted);
+    FakeWebman web;
+    refresh::Refresher r(web, w.config());
+    w.run(r, {});  // webMAN never changes the file
+    CHECK(r.phase() == refresh::Phase::Done);
+    CHECK(r.elapsedMs() >= 15000);  // waited in case the rewrite was late
+    CHECK_EQ(r.summary().added + r.summary().removed + r.summary().moved, 0);
+    CHECK(r.summary().backupPath.empty());  // already sorted: nothing written
+    CHECK_EQ(w.text(), sorted);
+}
+
+static void testRefreshIcons() {
+    RefreshWorld w("refresh4", webmanList({{"Alpha (USA)", "Alpha (USA)"}}));
+    fsx::makeDirs(w.dir + "/dev_hdd0/PS3ISO");
+    touch(w.dir + "/dev_hdd0/PS3ISO/Beta (USA).png");  // the cover exists; webMAN lists the game with its placeholder
+    std::string fresh = webmanList({{"Beta (USA)", "Beta (USA)"}, {"Alpha (USA)", "Alpha (USA)"}});
+    const std::string icon = "/dev_hdd0/PS3ISO/Beta (USA).png";
+    fresh.replace(fresh.find(icon), icon.size(), "/dev_hdd0/tmp/wm_icons/icon_wm_ps3.png");
+    FakeWebman web;
+    refresh::Refresher r(web, w.config());
+    w.run(r, {{1000, [&]() { touch(w.xmlPath, fresh); }}});
+    CHECK(r.phase() == refresh::Phase::Done);
+    CHECK_EQ(r.summary().iconsLinked, 1);
+    CHECK(!r.summary().iconsFailed);
+    CHECK(w.text().find("<P key=\"icon\"><>/dev_hdd0/PS3ISO/Beta (USA).png</>") != std::string::npos);
+    CHECK(r.summary().recheckOk);
+    CHECK(fsx::exists(w.dir + "/backup/mygames_20270101_120000_icons.xml"));  // the sort and the icons each keep their own copy
+}
+
+static void testRefreshFailures() {
+    const std::string ok = webmanList({{"Alpha (USA)", "Alpha (USA)"}, {"Beta (USA)", "Beta (USA)"}});
+    {  // webMAN's server is off
+        RefreshWorld w("refresh5a", ok);
+        FakeWebman web;
+        web.unreachable = true;
+        refresh::Refresher r(web, w.config());
+        w.run(r, {});
+        CHECK(r.phase() == refresh::Phase::Failed && r.failure() == refresh::Failure::Unreachable);
+        CHECK(r.detail().find("connection refused") != std::string::npos);
+        CHECK_EQ(w.text(), ok);
+    }
+    {  // webMAN answers with an error
+        RefreshWorld w("refresh5b", ok);
+        FakeWebman web;
+        web.httpStatus = 500;
+        refresh::Refresher r(web, w.config());
+        w.run(r, {});
+        CHECK(r.failure() == refresh::Failure::Rejected);
+        CHECK_EQ(w.text(), ok);
+    }
+    {  // no game list, or one that does not parse: nothing is asked of webMAN
+        RefreshWorld w("refresh5c", "not a game list");
+        FakeWebman web;
+        refresh::Refresher r(web, w.config());
+        CHECK(r.done() && r.failure() == refresh::Failure::NoList);
+        CHECK(web.requested.empty());
+        RefreshWorld gone("refresh5d", ok);
+        fsx::removeFile(gone.xmlPath);
+        refresh::Refresher r2(web, gone.config());
+        CHECK(r2.failure() == refresh::Failure::NoList && web.requested.empty());
+    }
+    {  // the copy cannot be written: nothing is asked of webMAN
+        RefreshWorld w("refresh5e", ok);
+        touch(w.dir + "/backup", "a file where the folder should be");
+        FakeWebman web;
+        refresh::Refresher r(web, w.config());
+        CHECK(r.failure() == refresh::Failure::BackupFailed && web.requested.empty());
+    }
+    {  // the list is left broken by webMAN and never recovers: gives up, leaves it alone
+        RefreshWorld w("refresh5f", ok);
+        FakeWebman web;
+        refresh::Refresher r(web, w.config());
+        w.run(r, {{1000, [&]() { touch(w.xmlPath, "<X><V id="); }}});
+        CHECK(r.failure() == refresh::Failure::NoList || r.failure() == refresh::Failure::Timeout);
+        CHECK_EQ(w.text(), std::string("<X><V id="));
+    }
+    {  // the list is rewritten all the time (webMAN busy): it does not settle
+        RefreshWorld w("refresh5g", ok);
+        FakeWebman web;
+        refresh::Refresher r(web, w.config());
+        std::map<long long, std::function<void()>> events;
+        for (long long t = 1000; t < 400000; t += 1000) events[t] = [&w, t]() { touch(w.xmlPath, webmanList({{"G" + std::to_string(t) + " (USA)", "G" + std::to_string(t)}})); };
+        w.run(r, events);
+        CHECK(r.failure() == refresh::Failure::Timeout);
+    }
+}
+
 int main() {
     testNormalize();
     testCleanTitle();
@@ -2203,6 +2782,18 @@ int main() {
     testNtfsSyncByName();
     testMarkFollowsGameBackToInternal();
     testNtfsApp();
+    testNtpPacket();
+    testNtpRefusesBadReplies();
+    testNtpEra();
+    testZoneDaylightSaving();
+    testNtpSync();
+    testNtpSchedule();
+    testNtpUdp();
+    testRefreshAddsRemovesAndSorts();
+    testRefreshWaitsForTheRewrite();
+    testRefreshNothingNew();
+    testRefreshIcons();
+    testRefreshFailures();
     if (g_failed) {
         std::printf("%d check(s) failed\n", g_failed);
         return 1;

@@ -8,6 +8,7 @@
 
 #include "http.h"
 #include "library.h"
+#include "ntp.h"
 
 namespace platform {
 
@@ -49,7 +50,21 @@ Input poll();
 /// Bytes of the regular or bold TrueType face. Valid until shutdown().
 std::vector<std::uint8_t> fontBytes(bool bold);
 
-/// "YYYYMMDD_HHMMSS" in local time.
+/// The console clock in unix milliseconds, as it is (not corrected).
+long long rawUnixMs();
+
+/// The app clock: the console clock corrected by the background NTP worker once it has synced.
+const ntp::Clock& clock();
+
+/// Local time by the app clock: the console's time zone, with daylight saving time worked out from the date
+/// (see ntp::toLocal).
+ntp::Local localNow();
+
+/// Starts the background NTP worker (once; call after init()). It keeps running until the app ends, syncs about
+/// every hour and retries with a growing wait when the network is down, so it is harmless offline.
+void startClock();
+
+/// "YYYYMMDD_HHMMSS" in local time by the app clock.
 std::string timestamp();
 
 /// Sleeps for the given time.

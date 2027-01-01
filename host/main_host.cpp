@@ -62,6 +62,7 @@ void save(const gfx::Canvas& c, const std::string& path) {
 int main(int argc, char** argv) {
     const int width = argc > 2 ? std::atoi(argv[1]) : 1280, height = argc > 2 ? std::atoi(argv[2]) : 720;
     platform::Env env = platform::init();
+    platform::startClock();
     gfx::Canvas canvas(width, height, platform::fontBytes(false), platform::fontBytes(true));
     if (!canvas.hasFont()) {
         std::fprintf(stderr, "font not found (set HOMETIDY_FONTS)\n");
