@@ -28,23 +28,26 @@ struct Sample {
     int stratum = 0;
 };
 
-/// Builds a client request stamped with the local time `t1UnixMs` (its transmit timestamp).
-Packet makeRequest(long long t1UnixMs);
+/// Builds a client request. Its transmit timestamp field carries `nonce`, not the time: the server copies it into its
+/// reply, and only someone who saw the request (or guessed 64 random bits) can echo it. The true send time stays with
+/// the caller (`t1` of readReply()).
+Packet makeRequest(std::uint64_t nonce);
 
 /// Checks a server reply and computes the clock offset.
 ///
 /// A reply is refused when it is short, not a server-mode packet (mode 4) of version 3 or 4, says the server is
 /// unsynchronized (leap indicator 3) or a kiss-o'-death (stratum 0), has no transmit time, or does not echo the
-/// transmit timestamp of `request` (an answer meant for someone else, or a forged one).
+/// transmit field of `request` (an answer meant for someone else, or a forged one).
 ///
 /// Args:
 ///     reply: The datagram received.
 ///     request: The packet that was sent.
+///     t1UnixMs: Local time when the request was sent.
 ///     t4UnixMs: Local time when the reply arrived.
 ///
 /// Returns:
 ///     The sample, or nothing when the reply is not acceptable.
-std::optional<Sample> readReply(const std::vector<std::uint8_t>& reply, const Packet& request, long long t4UnixMs);
+std::optional<Sample> readReply(const std::vector<std::uint8_t>& reply, const Packet& request, long long t1UnixMs, long long t4UnixMs);
 
 /// The app clock: the unix time of the console clock plus the offset measured against NTP.
 class Clock {
@@ -140,9 +143,10 @@ struct SyncResult {
 /// Args:
 ///     net: The transport.
 ///     rawUnixMs: The console clock in unix milliseconds.
+///     random: 64 random bits (for the request nonce; it must not be guessable).
 ///     clock: Receives the offset.
 ///     hosts: Servers to try (servers() by default).
-SyncResult syncOnce(Transport& net, const std::function<long long()>& rawUnixMs, Clock& clock,
+SyncResult syncOnce(Transport& net, const std::function<long long()>& rawUnixMs, const std::function<std::uint64_t()>& random, Clock& clock,
                     const std::vector<std::string>& hosts = servers());
 
 /// Seconds to wait before the next round: an hour after a success, and 30 s doubling up to 10 min after failures.
@@ -154,12 +158,13 @@ int nextDelaySeconds(bool ok, int failuresInARow);
 /// Args:
 ///     net: The transport.
 ///     rawUnixMs: The console clock in unix milliseconds.
+///     random: 64 random bits, see syncOnce().
 ///     clock: Receives the offsets.
 ///     stop: True when the worker should end.
 ///     sleepMs: Sleeps the given milliseconds.
 ///     log: Gets one line per round (may be empty).
 ///     hosts: Servers to try (servers() by default).
-void run(Transport& net, const std::function<long long()>& rawUnixMs, Clock& clock, const std::function<bool()>& stop,
+void run(Transport& net, const std::function<long long()>& rawUnixMs, const std::function<std::uint64_t()>& random, Clock& clock, const std::function<bool()>& stop,
          const std::function<void(int)>& sleepMs, const std::function<void(const std::string&)>& log,
          const std::vector<std::string>& hosts = servers());
 

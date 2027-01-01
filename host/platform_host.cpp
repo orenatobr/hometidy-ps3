@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <ctime>
 #include <atomic>
+#include <random>
 #include <thread>
 
 #include <functional>
@@ -13,6 +14,7 @@
 #include "covers.h"
 #include "ntp_udp.h"
 #include "fsx.h"
+#include "mygames.h"
 #include "platform.h"
 #include "sha1.h"
 
@@ -62,15 +64,55 @@ private:
 };
 }  // namespace
 
+// What webMAN does on a refresh, for the preview: the first platform comes back in reverse order, the last game gone and
+// a new one (a copy of the first, renamed) added.
+static void demoRefresh(const std::string& path) {
+    std::string xml;
+    const auto first = fsx::readFile(path, xml) ? mygames::List::parse(xml) : std::nullopt;
+    if (!first || first->segments().empty() || first->segments()[0].games.size() < 3) return;
+    const auto& games = first->segments()[0].games;
+    const std::string gone = games.back().key, copy = games.front().key;
+    const auto cut = [&](const std::string& open, const std::string& close) {
+        const auto b = xml.find(open);
+        const auto e = b == std::string::npos ? b : xml.find(close, b);
+        if (e != std::string::npos) xml.erase(b, e + close.size() - b);
+    };
+    cut("<T key=\"" + gone + "\"", "</T>");
+    cut("<I class=\"type:x-xmb/module-action\" key=\"" + gone + "\"", "/>");
+    const auto tb = xml.find("<T key=\"" + copy + "\""), te = xml.find("</T>", tb) + 4;
+    std::string added = xml.substr(tb, te - tb);
+    const auto replaceAll = [&](const std::string& from, const std::string& to) {
+        for (auto p2 = added.find(from); p2 != std::string::npos; p2 = added.find(from, p2 + to.size())) added.replace(p2, from.size(), to);
+    };
+    replaceAll("key=\"" + copy + "\"", "key=\"9999\"");
+    replaceAll(games.front().title, "Brand New Game (USA)");
+    const auto closeA = xml.find("</A>", te);
+    xml.insert(closeA, added);
+    const auto closeI = xml.find("</I></V>", closeA);
+    xml.insert(closeI, "<I class=\"type:x-xmb/module-action\" key=\"9999\" attr=\"9999\"/>");
+    const auto list = mygames::List::parse(xml);
+    if (!list) return;
+    std::vector<std::vector<std::string>> orders(list->segments().size());
+    for (auto it = list->segments()[0].games.rbegin(); it != list->segments()[0].games.rend(); ++it) orders[0].push_back(it->key);
+    if (const auto out = list->reorderedAll(orders)) xml = *out;
+    fsx::writeBytes(path, {xml.begin(), xml.end()});
+}
+
 // HOMETIDY_DEMO_NET=1: serves a made-up repository for the games of the fake console, slowly, so the preview
 // can show the progress screen. The images are not real pictures.
 class DemoClient : public http::Client {
 public:
-    explicit DemoClient(std::vector<library::Root> roots) : roots_(std::move(roots)) {}
+    DemoClient(std::vector<library::Root> roots, std::string xmlPath) : roots_(std::move(roots)), xml_(std::move(xmlPath)) {}
     void start(const std::string& url, std::size_t) override {
         steps_ = 0;
         body_.clear();
         total_ = 0;
+        if (url.find("127.0.0.1/refresh.ps3") != std::string::npos) {  // webMAN, asked to refresh the game list
+            demoRefresh(xml_);
+            need_ = 6;
+            state_ = http::State::Running;
+            return;
+        }
         const auto tree = url.find("/git/trees/");
         if (tree != std::string::npos) {
             const std::string ref = url.substr(tree + 11);
@@ -150,6 +192,7 @@ private:
         return out;
     }
     std::vector<library::Root> roots_;
+    std::string xml_;
     http::State state_ = http::State::Idle;
     std::vector<std::uint8_t> body_;
     long long total_ = 0;
@@ -157,7 +200,7 @@ private:
 };
 
 std::unique_ptr<http::Client> makeHttp(const Env& env) {
-    if (std::getenv("HOMETIDY_DEMO_NET")) return std::make_unique<DemoClient>(env.roots);
+    if (std::getenv("HOMETIDY_DEMO_NET")) return std::make_unique<DemoClient>(env.roots, env.xmlPath);
     return std::make_unique<OfflineClient>();
 }
 
@@ -199,7 +242,7 @@ void startClock() {
     if (!std::getenv("HOMETIDY_NTP") || g_clockThread.joinable()) return;
     g_clockThread = std::thread([] {
         const auto net = ntp::makeUdpTransport();
-        ntp::run(*net, rawUnixMs, g_clock, [] { return g_stopClock.load(); }, [](int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); },
+        ntp::run(*net, rawUnixMs, [] { static std::random_device rd; return (std::uint64_t(rd()) << 32) | rd(); }, g_clock, [] { return g_stopClock.load(); }, [](int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); },
                  [](const std::string& line) { log("%s", line.c_str()); });
     });
 }

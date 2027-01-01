@@ -64,9 +64,35 @@ std::string sizeText(long long bytes) {
 
 std::string tr(Id id) { return strings::get(id); }
 
+constexpr int kHomeCards = 4;  // Sort, Update games, Mark, Update covers
+
+// "37 min" / "2 h 03 min"
+std::string durationText(long long ms) {
+    const long long minutes = (ms + 30000) / 60000;
+    char b[32];
+    if (minutes >= 60) std::snprintf(b, sizeof b, "%lld h %02lld min", minutes / 60, minutes % 60);
+    else std::snprintf(b, sizeof b, "%lld min", minutes);
+    return b;
+}
+
 }  // namespace
 
-App::App(gfx::Canvas& canvas, platform::Env env) : c_(canvas), env_(std::move(env)) {}
+App::App(gfx::Canvas& canvas, platform::Env env, std::unique_ptr<http::Client> http) : c_(canvas), env_(std::move(env)), http_(std::move(http)) {}
+
+std::string App::clockText(const ntp::Clock& clock, const ntp::Local& local) {
+    std::string out = tr(Id::ClockLabel) + "  " + ntp::display(local) + "  " + ntp::offsetText(local.offsetMinutes);
+    if (local.dst) out += " (" + tr(Id::ClockSummer) + ")";
+    if (!clock.synced()) return out + "  \xC2\xB7  " + tr(Id::ClockWaiting);
+    const auto& list = ntp::servers();
+    const int i = clock.server();
+    return out + "  \xC2\xB7  " + fmtS(tr(Id::ClockSynced).c_str(), i >= 0 && std::size_t(i) < list.size() ? list[std::size_t(i)] : "NTP");
+}
+
+std::string App::clockSkewText(const ntp::Clock& clock) {
+    const long long off = clock.offsetMs() < 0 ? -clock.offsetMs() : clock.offsetMs();
+    if (!clock.synced() || off < 5 * 60 * 1000) return "";
+    return fmtS(tr(Id::ClockOff).c_str(), durationText(off));
+}
 
 // ------------------------------------------------------------- lifecycle --
 
@@ -99,6 +125,17 @@ void App::load() {
     if (fsx::readFile(env_.appDir + "/series.txt", user)) rules_ = sorter::parseRules(user);
     for (const auto& r : sorter::parseRules(kDefaultRules)) rules_.push_back(r);  // user rules win
 
+    loadListStats();
+
+    scanGames();
+    platform::log("loaded: rules=%lu games=%lu ntfs=%d tabs=%lu storageOk=%d", static_cast<unsigned long>(rules_.size()),
+                  static_cast<unsigned long>(games_.size()), ntfsGames(), static_cast<unsigned long>(tabs_.size()), env_.storageOk);
+    screen_ = Screen::Home;
+}
+
+void App::loadListStats() {
+    listGames_ = listMoves_ = 0;
+    xmlText_.clear();
     if (fsx::readFile(env_.xmlPath, xmlText_)) {
         const auto plan = planSort(xmlText_);
         if (plan) {
@@ -112,11 +149,6 @@ void App::load() {
     } else {
         platform::log("game list %s: not found", env_.xmlPath.c_str());
     }
-
-    scanGames();
-    platform::log("loaded: rules=%lu games=%lu ntfs=%d tabs=%lu storageOk=%d", static_cast<unsigned long>(rules_.size()),
-                  static_cast<unsigned long>(games_.size()), ntfsGames(), static_cast<unsigned long>(tabs_.size()), env_.storageOk);
-    screen_ = Screen::Home;
 }
 
 std::string App::masterCover(const library::Game& g) const {
@@ -165,6 +197,7 @@ void App::update(const platform::Input& in) {
             break;
         case Screen::Mark: updateMark(in); break;
         case Screen::Covers: updateCovers(in); break;
+        case Screen::Update: updateUpdate(in); break;
         case Screen::Message:
             if (in.a || in.b) screen_ = msgBack_;
             break;
@@ -173,8 +206,8 @@ void App::update(const platform::Input& in) {
 }
 
 void App::updateHome(const platform::Input& in) {
-    if (in.left || in.up) homeFocus_ = (homeFocus_ + 2) % 3;
-    if (in.right || in.down) homeFocus_ = (homeFocus_ + 1) % 3;
+    if (in.left || in.up) homeFocus_ = (homeFocus_ + kHomeCards - 1) % kHomeCards;
+    if (in.right || in.down) homeFocus_ = (homeFocus_ + 1) % kHomeCards;
     if (in.b) quit_ = true;
     if (!in.a) return;
     if (!env_.storageOk) {
@@ -182,7 +215,8 @@ void App::updateHome(const platform::Input& in) {
         return;
     }
     if (homeFocus_ == 0) enterSort();
-    else if (homeFocus_ == 1) enterMark();
+    else if (homeFocus_ == 1) enterUpdate();
+    else if (homeFocus_ == 2) enterMark();
     else enterCovers();
 }
 
@@ -410,6 +444,7 @@ void App::draw() {
         case Screen::SortDone: drawDone(); break;
         case Screen::Mark: drawMark(); break;
         case Screen::Covers: drawCovers(); break;
+        case Screen::Update: drawUpdate(); break;
         case Screen::Message: drawMessage(); break;
     }
     if (busy_ > 0) {
@@ -486,53 +521,61 @@ void App::toastDraw() {
 
 void App::drawHome() {
     header(tr(Id::AppTagline));
-    const int cardW = 1280 - 2 * kMargin, cardH = 124, gap = 16, top = 118;
-    for (int i = 0; i < 3; ++i) {
+    const int cardW = 1280 - 2 * kMargin, cardH = 104, gap = 10, top = 100;
+    const Id titles[kHomeCards] = {Id::SortTitle, Id::UpdateTitle, Id::MarkTitle, Id::CoversTitle};
+    const Id descs[kHomeCards] = {Id::SortDesc, Id::UpdateDesc, Id::MarkDesc, Id::CoversDesc};
+    for (int i = 0; i < kHomeCards; ++i) {
         const int x = kMargin, y = top + i * (cardH + gap);
         const bool focus = homeFocus_ == i;
         if (focus) c_.fill(x - 6, y - 6, cardW + 12, cardH + 12, 30, col::green);
         c_.card(x, y, cardW, cardH, 24, focus ? col::raised : col::card, 2, col::line);
 
-        const int ix = x + 32, iy = y + 16;
+        const int ix = x + 32, iy = y + 12;  // icon box: 80 x 80
         if (i == 0) {  // bars shrinking = sorted list
-            const int widths[4] = {70, 56, 42, 28};
-            for (int k = 0; k < 4; ++k) c_.fill(ix, iy + 10 + k * 20, widths[k], 12, 6, k == 0 ? col::green : col::muted);
+            const int widths[4] = {64, 50, 38, 26};
+            for (int k = 0; k < 4; ++k) c_.fill(ix, iy + 8 + k * 17, widths[k], 10, 5, k == 0 ? col::green : col::muted);
         } else {
-            c_.fill(ix, iy, 92, 92, 16, col::line);
-            c_.fill(ix + 12, iy + 12, 68, 68, 10, col::card);
-            if (i == 1) {  // cover tile with a check
-                c_.checkBadge(ix + 74, iy + 18, 26, col::green, col::bg);
+            c_.fill(ix, iy, 80, 80, 14, col::line);
+            c_.fill(ix + 10, iy + 10, 60, 60, 9, col::card);
+            if (i == 1) {  // a ring with an arrow head = refresh
+                c_.ring(ix + 40, iy + 40, 19, 6, col::green);
+                c_.line(ix + 60, iy + 36, ix + 48, iy + 36, 5, col::green);
+                c_.line(ix + 60, iy + 36, ix + 60, iy + 24, 5, col::green);
+            } else if (i == 2) {  // cover tile with a check
+                c_.checkBadge(ix + 64, iy + 16, 22, col::green, col::bg);
             } else {  // cover tile with a download arrow
-                c_.line(ix + 46, iy + 24, ix + 46, iy + 56, 6, col::green);
-                c_.line(ix + 30, iy + 44, ix + 46, iy + 60, 6, col::green);
-                c_.line(ix + 62, iy + 44, ix + 46, iy + 60, 6, col::green);
+                c_.line(ix + 40, iy + 20, ix + 40, iy + 48, 6, col::green);
+                c_.line(ix + 26, iy + 38, ix + 40, iy + 52, 6, col::green);
+                c_.line(ix + 54, iy + 38, ix + 40, iy + 52, 6, col::green);
             }
         }
-        const Id titles[3] = {Id::SortTitle, Id::MarkTitle, Id::CoversTitle};
-        const Id descs[3] = {Id::SortDesc, Id::MarkDesc, Id::CoversDesc};
-        const int tx = x + 160, textW = 640;
-        c_.text(tr(titles[i]), Size::Large, col::text, tx, y + 14, Align::Left, textW);
+        const int tx = x + 150, textW = 660;
+        c_.text(tr(titles[i]), Size::Large, col::text, tx, y + 8, Align::Left, textW);
         const auto lines = c_.wrap(tr(descs[i]), Size::Small, textW);
         for (std::size_t k = 0; k < lines.size() && k < 2; ++k) {
-            c_.text(lines[k], Size::Small, col::muted, tx, y + 58 + int(k) * 28);
+            c_.text(lines[k], Size::Small, col::muted, tx, y + 48 + int(k) * 26);
         }
-        const std::string status = i == 0 ? fmt(tr(Id::SortStatus).c_str(), listGames_) : fmt(tr(Id::MarkStatus).c_str(), int(games_.size()));
+        const std::string status = i <= 1 ? fmt(tr(Id::SortStatus).c_str(), listGames_) : fmt(tr(Id::MarkStatus).c_str(), int(games_.size()));
         const int sw = c_.textWidth(status, Size::Small) + 36;
-        const int px = x + cardW - 32 - sw, py = y + 26;
-        c_.fill(px, py, sw, 40, 20, focus ? col::card : col::raised);
-        c_.text(status, Size::Small, col::text, px + sw / 2, py + 7, Align::Center);
+        const int px = x + cardW - 32 - sw, py = y + 12;
+        c_.fill(px, py, sw, 38, 19, focus ? col::card : col::raised);
+        c_.text(status, Size::Small, col::text, px + sw / 2, py + 6, Align::Center);
         if (i == 0 && listGames_ > 0) {
             const std::string note = listMoves_ > 0 ? fmt(tr(Id::ListMoves).c_str(), listMoves_) : tr(Id::ListSorted);
-            c_.text(note, Size::Small, listMoves_ > 0 ? col::amber : col::green, px + sw / 2, py + 52, Align::Center);
-        } else if (i == 1) {
+            c_.text(note, Size::Small, listMoves_ > 0 ? col::amber : col::green, px + sw / 2, py + 46, Align::Center);
+        } else if (i == 2) {
             const int n = ntfsGames();
-            c_.text(fmt(tr(Id::NtfsStatus).c_str(), n), Size::Small, n > 0 ? col::green : col::muted, px + sw / 2, py + 52, Align::Center);
+            c_.text(fmt(tr(Id::NtfsStatus).c_str(), n), Size::Small, n > 0 ? col::green : col::muted, px + sw / 2, py + 46, Align::Center);
         }
     }
-    const int noteY = top + 3 * (cardH + gap) + 4;
+    const int noteY = top + kHomeCards * (cardH + gap) + 2;
     if (!env_.storageOk) c_.text(tr(Id::NoAccess), Size::Small, col::red, kMargin, noteY, Align::Left, 1150);
     else if (listGames_ == 0) c_.text(tr(Id::NoList), Size::Small, col::amber, kMargin, noteY, Align::Left, 1150);
     else c_.text(tr(Id::ListFile) + ": " + env_.xmlPath, Size::Small, col::muted, kMargin, noteY, Align::Left, 1150);
+    const ntp::Clock& clock = platform::clock();
+    c_.text(clockText(clock, platform::localNow()), Size::Small, clock.synced() ? col::green : col::muted, kMargin, noteY + 27, Align::Left, 1150);
+    const std::string skew = clockSkewText(clock);
+    if (!skew.empty()) c_.text(skew, Size::Small, col::amber, kMargin, noteY + 54, Align::Left, 1150);
     hints({{Btn::DPad, tr(Id::HintSelect)}, {Btn::Confirm, tr(Id::HintApply)}, {Btn::Back, tr(Id::HintExit)}});
 }
 
@@ -635,18 +678,19 @@ std::optional<tasks::SortPlan> App::planSort(const std::string& xml) const {
     return tasks::planSort(xml, rules_, idOf);
 }
 
+std::string App::coverFor(const std::string& base) const {
+    for (const char* ext : {".PNG", ".png", ".jpg", ".JPG", ".jpeg"}) {  // the console tells upper and lower case apart
+        if (fsx::exists(env_.deviceRoot + base + ext)) return base + ext;
+    }
+    return "";
+}
+
 void App::linkIcons() {
     iconsLinked_ = 0;
     iconsFailed_ = false;
     std::string xml;
     if (!fsx::readFile(env_.xmlPath, xml)) return;
-    const auto coverOf = [this](const std::string& base) -> std::string {
-        for (const char* ext : {".PNG", ".png", ".jpg", ".JPG", ".jpeg"}) {  // the console tells upper and lower case apart
-            if (fsx::exists(env_.deviceRoot + base + ext)) return base + ext;
-        }
-        return "";
-    };
-    const auto plan = tasks::planIcons(xml, coverOf);
+    const auto plan = tasks::planIcons(xml, [this](const std::string& base) { return coverFor(base); });
     if (!plan) return;
     const tasks::Result r = tasks::applyIcons(env_.xmlPath, *plan, env_.appDir + "/backup", platform::timestamp());
     iconsFailed_ = r.status != tasks::Status::Ok;
@@ -689,6 +733,159 @@ void App::updateCovers(const platform::Input& in) {
         sync_.reset();
         screen_ = Screen::Home;
     }
+}
+
+// ---------------------------------------------------------------- update --
+
+void App::enterUpdate() {
+    refresher_.reset();
+    updateFinished_ = false;
+    screen_ = Screen::Update;
+}
+
+void App::startUpdate() {
+    if (!http_) http_ = platform::makeHttp(env_);
+    refresh::Config cfg;
+    cfg.xmlPath = env_.xmlPath;
+    cfg.backupDir = env_.appDir + "/backup";
+    cfg.stamp = platform::timestamp();
+    cfg.rules = rules_;
+    cfg.idOf = [this](const std::string& folder) { return isoinfo::sfoTitleId(env_.deviceRoot + folder + "/PS3_GAME/PARAM.SFO"); };
+    cfg.coverOf = [this](const std::string& base) { return coverFor(base); };
+    refresher_ = std::make_unique<refresh::Refresher>(*http_, std::move(cfg));
+    updateFinished_ = false;
+    platform::log("update: started");
+    if (refresher_->done()) finishUpdate();  // could not even start
+}
+
+void App::finishUpdate() {
+    const refresh::Summary& s = refresher_->summary();
+    platform::log("update: phase=%d failure=%d (%s) added=%d removed=%d moved=%d icons=%d iconsFailed=%d recheck=%d before=%s", int(refresher_->phase()),
+                  int(refresher_->failure()), refresher_->detail().c_str(), s.added, s.removed, s.moved, s.iconsLinked, s.iconsFailed, s.recheckOk,
+                  s.beforePath.c_str());
+    for (const std::string& t : s.addedTitles) platform::log("update: + %s", t.c_str());
+    for (const std::string& t : s.removedTitles) platform::log("update: - %s", t.c_str());
+    covers_.clear();  // the list and the covers may have changed under us
+    scanGames();
+    loadListStats();
+    updateFinished_ = true;
+}
+
+void App::updateUpdate(const platform::Input& in) {
+    if (!refresher_) {
+        if (in.a) startUpdate();
+        else if (in.b) screen_ = Screen::Home;
+        return;
+    }
+    if (!refresher_->done()) {
+        dirty_ = true;
+        if (in.b && refresher_->phase() != refresh::Phase::Rechecking) {  // once the list is written there is nothing to stop
+            if (http_) http_->cancel();
+            platform::log("update: cancelled in phase %d", int(refresher_->phase()));
+            refresher_.reset();
+            screen_ = Screen::Home;
+            return;
+        }
+        refresher_->step();
+        if (refresher_->done()) finishUpdate();
+        return;
+    }
+    if (in.a || in.b) {
+        refresher_.reset();
+        screen_ = Screen::Home;
+    }
+}
+
+std::string App::failureText() const {
+    switch (refresher_ ? refresher_->failure() : refresh::Failure::None) {
+        case refresh::Failure::Unreachable: return tr(Id::UpFailUnreachable);
+        case refresh::Failure::Rejected: return tr(Id::UpFailRejected);
+        case refresh::Failure::Timeout: return tr(Id::UpFailTimeout);
+        case refresh::Failure::NoList: return tr(Id::NoList);
+        case refresh::Failure::BackupFailed: return tr(Id::UpFailBackup);
+        case refresh::Failure::WriteFailed: return tr(Id::UpFailWrite);
+        case refresh::Failure::None: break;
+    }
+    return "";
+}
+
+void App::drawUpdate() {
+    header(tr(Id::UpdateTitle));
+    const int x = kMargin, y = 122, w = 1280 - 2 * kMargin, h = 490, bw = w - 80;
+    c_.card(x, y, w, h, 20, col::card, 2, col::line);
+    if (!refresher_) {
+        const auto lines = c_.wrap(tr(Id::UpdateIntro), Size::Body, bw);
+        for (std::size_t k = 0; k < lines.size() && k < 7; ++k) c_.text(lines[k], Size::Body, col::text, x + 40, y + 36 + int(k) * 36);
+        c_.text(tr(Id::UpdateVia), Size::Small, col::muted, x + 40, y + 330);
+        c_.text("http://127.0.0.1/refresh.ps3", Size::Body, col::text, x + 40, y + 362);
+        hints({{Btn::Confirm, tr(Id::HintStart)}, {Btn::Back, tr(Id::HintBack)}});
+        return;
+    }
+    const refresh::Summary& s = refresher_->summary();
+    switch (refresher_->phase()) {
+        case refresh::Phase::Asking:
+        case refresh::Phase::Settling:
+        case refresh::Phase::Rechecking: {
+            const Id what = refresher_->phase() == refresh::Phase::Asking ? Id::UpAsking
+                            : refresher_->phase() == refresh::Phase::Settling ? Id::UpSettling : Id::UpRechecking;
+            c_.text(tr(what), Size::Large, col::text, x + 40, y + 40, Align::Left, bw);
+            drawBar(x + 40, y + 120, bw, 0.0, true);
+            c_.text(fmt(" %d s", int(refresher_->elapsedMs() / 1000)), Size::Small, col::muted, x + w - 40, y + 150, Align::Right);
+            c_.text(tr(Id::UpKeepOn), Size::Body, col::muted, x + 40, y + 200);
+            if (refresher_->phase() == refresh::Phase::Rechecking) hints({});
+            else hints({{Btn::Back, tr(Id::HintStop)}});
+            return;
+        }
+        case refresh::Phase::Failed: {
+            c_.text(tr(Id::FailTitle), Size::Large, col::red, x + 40, y + 40, Align::Left, bw);
+            int ty = y + 110;
+            for (const auto& l : c_.wrap(failureText(), Size::Body, bw)) {
+                c_.text(l, Size::Body, col::text, x + 40, ty);
+                ty += 34;
+            }
+            if (!s.beforePath.empty()) {
+                ty += 20;
+                c_.text(tr(Id::UpBefore) + ":", Size::Small, col::muted, x + 40, ty);
+                for (const auto& l : c_.wrap(s.beforePath, Size::Small, bw)) {
+                    ty += 28;
+                    c_.text(l, Size::Small, col::muted, x + 40, ty);
+                }
+            }
+            hints({{Btn::Confirm, tr(Id::HintBack)}});
+            return;
+        }
+        case refresh::Phase::Done: break;
+    }
+    c_.checkBadge(x + 66, y + 66, 28, col::green, col::bg);
+    c_.text(tr(Id::UpDone), Size::Large, col::green, x + 120, y + 36, Align::Left, bw - 80);
+    if (s.added + s.removed == 0) {
+        c_.text(tr(Id::UpNoChange), Size::Body, col::muted, x + 40, y + 110, Align::Left, bw);
+    } else {
+        c_.text(fmt(tr(Id::UpAdded).c_str(), s.added), Size::Body, s.added ? col::green : col::muted, x + 40, y + 110, Align::Left, bw / 2);
+        c_.text(fmt(tr(Id::UpRemoved).c_str(), s.removed), Size::Body, s.removed ? col::amber : col::muted, x + 40 + bw / 2, y + 110, Align::Left, bw / 2);
+    }
+    int ty = y + 152;
+    for (const std::string& t : s.addedTitles) {
+        if (ty > y + 300) break;
+        c_.text("+ " + t, Size::Small, col::text, x + 40, ty, Align::Left, bw / 2 - 20);
+        ty += 26;
+    }
+    int ry = y + 152;
+    for (const std::string& t : s.removedTitles) {
+        if (ry > y + 300) break;
+        c_.text("- " + t, Size::Small, col::muted, x + 40 + bw / 2, ry, Align::Left, bw / 2 - 20);
+        ry += 26;
+    }
+    ty = y + 330;
+    c_.text(fmt(tr(Id::UpMoved).c_str(), s.moved), Size::Small, col::muted, x + 40, ty);
+    if (s.iconsLinked > 0) c_.text(fmt(tr(Id::UpIcons).c_str(), s.iconsLinked), Size::Small, col::muted, x + 40 + bw / 2, ty);
+    ty += 30;
+    c_.text(tr(s.recheckOk ? Id::UpRecheckOk : Id::UpRecheckBad), Size::Small, s.recheckOk ? col::green : col::red, x + 40, ty, Align::Left, bw);
+    ty += 30;
+    c_.text(tr(Id::UpCloseHint), Size::Small, col::text, x + 40, ty, Align::Left, bw);
+    ty += 30;
+    c_.text(tr(Id::UpBefore) + ": " + s.beforePath, Size::Small, col::muted, x + 40, ty, Align::Left, bw);
+    hints({{Btn::Confirm, tr(Id::HintBack)}});
 }
 
 void App::drawBar(int x, int y, int w, double fraction, bool unknown) {

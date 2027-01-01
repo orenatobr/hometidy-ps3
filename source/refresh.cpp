@@ -85,7 +85,7 @@ void Refresher::step() {
             const http::State s = client_.step();
             if (s == http::State::Running) return;
             if (s != http::State::Done) return fail(Failure::Unreachable, client_.error());
-            if (client_.status() != 200) return fail(Failure::Rejected, "webMAN answered " + std::to_string(client_.status()));
+            if (client_.status() >= 400) return fail(Failure::Rejected, "webMAN answered " + std::to_string(client_.status()));
             phase_ = Phase::Settling;
             answeredAt_ = nextLookAt_ = now();
             return;

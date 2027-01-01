@@ -1700,7 +1700,8 @@ static void testApp() {
     // mark: the second game has no cover, the first one does
     app.update(press('B'));
     CHECK(app.screen() == App::Screen::Home);
-    app.update(press('r'));
+    app.update(press('r'));  // Update games
+    app.update(press('r'));  // Mark as completed
     app.update(press('A'));
     CHECK(app.screen() == App::Screen::Mark);
     app.takeDirty();
@@ -1729,6 +1730,7 @@ static void testApp() {
 
     // a missing game list gives a message instead of a crash
     fsx::removeFile(env.xmlPath);
+    app.update(press('l'));
     app.update(press('l'));   // focus back on "Sort game list"
     app.update(press('A'));
     CHECK(app.screen() == App::Screen::Message);
@@ -1752,7 +1754,8 @@ static void testCoversScreen() {
         app.draw();
     }
     app.update(press('r'));  // to the second card
-    app.update(press('r'));  // to the third: Update covers
+    app.update(press('r'));  // to the third
+    app.update(press('r'));  // to the fourth: Update covers
     app.update(press('A'));
     CHECK(app.screen() == App::Screen::Covers);
     app.draw();
@@ -2135,6 +2138,7 @@ static void testNtfsApp() {
     CHECK(fsx::readFile(env.xmlPath, text) && text == xml);  // opening the app does not write the game list
 
     app.update(press('r'));
+    app.update(press('r'));
     app.update(press('A'));
     CHECK(app.screen() == App::Screen::Mark);
     app.draw();
@@ -2156,6 +2160,7 @@ static void testNtfsApp() {
     CHECK(!tasks::isDiscIcon(wm + "/Moved (USA).PNG"));
 
     // an unmark is remembered too
+    restarted.update(press('r'));
     restarted.update(press('r'));
     restarted.update(press('A'));
     restarted.draw();
@@ -2190,19 +2195,26 @@ static Bytes ntpReply(const ntp::Packet& req, long long t2, long long t3, int li
     return r;
 }
 
+constexpr std::uint64_t kNonce = 0x1122334455667788ULL;
+static std::uint64_t testRandom() {
+    static std::uint64_t n = 0x9E3779B97F4A7C15ULL;
+    return n += 0x9E3779B97F4A7C15ULL;
+}
+
 static void testNtpPacket() {
     const long long t1 = 1798804800123LL;  // 2027-01-01 12:00:00.123 UTC on the console clock
-    const ntp::Packet req = ntp::makeRequest(t1);
+    const ntp::Packet req = ntp::makeRequest(kNonce);
     CHECK_EQ(int(req[0]), 0x23);  // LI 0, version 4, mode 3 (client)
-    // the transmit timestamp reads back as t1 within a millisecond
-    std::uint64_t secs = 0;
-    for (int i = 0; i < 4; ++i) secs = secs << 8 | req[40 + i];
-    CHECK_EQ(static_cast<long long>(secs) - 2208988800LL, t1 / 1000);
+    // the transmit field holds the random nonce, not the time (so it cannot be guessed from the clock)
+    std::uint64_t field = 0;
+    for (int i = 0; i < 8; ++i) field = field << 8 | req[40 + i];
+    CHECK_EQ(field, kNonce);
+    CHECK(ntp::makeRequest(0)[47] == 1);  // never all zero
 
     // the server is 2 s ahead, the trip takes 40 ms each way and the server needs 10 ms
     const long long offset = 2000, oneWay = 40;
     const long long t2 = t1 + offset + oneWay, t3 = t2 + 10, t4 = t1 + 2 * oneWay + 10;
-    const auto s = ntp::readReply(ntpReply(req, t2, t3), req, t4);
+    const auto s = ntp::readReply(ntpReply(req, t2, t3), req, t1, t4);
     CHECK(s.has_value());
     if (s) {
         CHECK(std::llabs(s->offsetMs - offset) <= 1);
@@ -2210,46 +2222,46 @@ static void testNtpPacket() {
         CHECK_EQ(s->stratum, 2);
     }
     // a clock that is behind
-    const auto b = ntp::readReply(ntpReply(req, t1 - 5000 + 20, t1 - 5000 + 25), req, t1 + 45);
+    const auto b = ntp::readReply(ntpReply(req, t1 - 5000 + 20, t1 - 5000 + 25), req, t1, t1 + 45);
     CHECK(b.has_value() && std::llabs(b->offsetMs + 5000) <= 1);
 }
 
 static void testNtpRefusesBadReplies() {
     const long long t1 = 1798804800000LL;
-    const ntp::Packet req = ntp::makeRequest(t1);
+    const ntp::Packet req = ntp::makeRequest(kNonce);
     const long long t4 = t1 + 50;
     const auto good = [&]() { return ntpReply(req, t1 + 20, t1 + 25); };
-    CHECK(ntp::readReply(good(), req, t4).has_value());
+    CHECK(ntp::readReply(good(), req, t1, t4).has_value());
 
     Bytes shortReply = good();
     shortReply.resize(47);
-    CHECK(!ntp::readReply(shortReply, req, t4));
-    CHECK(!ntp::readReply({}, req, t4));
-    CHECK(!ntp::readReply(ntpReply(req, t1 + 20, t1 + 25, 0, 4, 3), req, t4));   // mode 3: a client, not a server
-    CHECK(!ntp::readReply(ntpReply(req, t1 + 20, t1 + 25, 0, 4, 5), req, t4));   // broadcast
-    CHECK(!ntp::readReply(ntpReply(req, t1 + 20, t1 + 25, 3), req, t4));         // server not synchronized
-    CHECK(!ntp::readReply(ntpReply(req, t1 + 20, t1 + 25, 0, 2), req, t4));      // version 2
-    CHECK(!ntp::readReply(ntpReply(req, t1 + 20, t1 + 25, 0, 4, 4, 0), req, t4));   // kiss-o'-death
-    CHECK(!ntp::readReply(ntpReply(req, t1 + 20, t1 + 25, 0, 4, 4, 16), req, t4));  // stratum 16: unsynchronized
-    CHECK(ntp::readReply(ntpReply(req, t1 + 20, t1 + 25, 0, 3), req, t4).has_value());  // version 3 servers exist
+    CHECK(!ntp::readReply(shortReply, req, t1, t4));
+    CHECK(!ntp::readReply({}, req, t1, t4));
+    CHECK(!ntp::readReply(ntpReply(req, t1 + 20, t1 + 25, 0, 4, 3), req, t1, t4));   // mode 3: a client, not a server
+    CHECK(!ntp::readReply(ntpReply(req, t1 + 20, t1 + 25, 0, 4, 5), req, t1, t4));   // broadcast
+    CHECK(!ntp::readReply(ntpReply(req, t1 + 20, t1 + 25, 3), req, t1, t4));         // server not synchronized
+    CHECK(!ntp::readReply(ntpReply(req, t1 + 20, t1 + 25, 0, 2), req, t1, t4));      // version 2
+    CHECK(!ntp::readReply(ntpReply(req, t1 + 20, t1 + 25, 0, 4, 4, 0), req, t1, t4));   // kiss-o'-death
+    CHECK(!ntp::readReply(ntpReply(req, t1 + 20, t1 + 25, 0, 4, 4, 16), req, t1, t4));  // stratum 16: unsynchronized
+    CHECK(ntp::readReply(ntpReply(req, t1 + 20, t1 + 25, 0, 3), req, t1, t4).has_value());  // version 3 servers exist
 
     Bytes noTime = good();
     std::memset(&noTime[40], 0, 8);  // no transmit timestamp
-    CHECK(!ntp::readReply(noTime, req, t4));
+    CHECK(!ntp::readReply(noTime, req, t1, t4));
 
     // an answer to another request (or forged without seeing ours)
-    const ntp::Packet other = ntp::makeRequest(t1 + 7);
-    CHECK(!ntp::readReply(ntpReply(other, t1 + 20, t1 + 25), req, t4));
+    const ntp::Packet other = ntp::makeRequest(kNonce + 1);
+    CHECK(!ntp::readReply(ntpReply(other, t1 + 20, t1 + 25), req, t1, t4));
 
     // the server says it held the request longer than the whole trip took: the clocks are inconsistent, refused
-    CHECK(!ntp::readReply(ntpReply(req, t1 + 20, t1 + 500), req, t4));
+    CHECK(!ntp::readReply(ntpReply(req, t1 + 20, t1 + 500), req, t1, t4));
 }
 
 static void testNtpEra() {
     // 2040 is past the 2036 rollover of the 32-bit seconds: the reading must not jump back to 1904
     const long long t1 = 2208988800000LL + 4294967296000LL / 2 + 1000000LL;  // well into era 1 on the local clock (year 2037+)
-    const ntp::Packet req = ntp::makeRequest(t1);
-    const auto s = ntp::readReply(ntpReply(req, t1 + 1020, t1 + 1025), req, t1 + 50);
+    const ntp::Packet req = ntp::makeRequest(kNonce);
+    const auto s = ntp::readReply(ntpReply(req, t1 + 1020, t1 + 1025), req, t1, t1 + 50);
     CHECK(s.has_value() && std::llabs(s->offsetMs - 997) <= 2);  // (1020 + 975) / 2
 }
 
@@ -2342,7 +2354,7 @@ public:
         *now += trip;
         const long long t2 = t1 + it->second + trip / 2;
         ntp::Packet used = req;
-        if (forge) used = ntp::makeRequest(t1 + 1);
+        if (forge) used = ntp::makeRequest(req[47] + 1000ULL);
         return ntpReply(used, t2, t2);
     }
 };
@@ -2358,7 +2370,7 @@ static void testNtpSync() {
 
     // the first server is down, the second answers: 3 queries to the first, then the second
     net.offsetOf["b.test"] = 90000;
-    const ntp::SyncResult r = ntp::syncOnce(net, raw, clock, {"a.test", "b.test", "c.test"});
+    const ntp::SyncResult r = ntp::syncOnce(net, raw, testRandom, clock, {"a.test", "b.test", "c.test"});
     CHECK(r.ok);
     CHECK_EQ(r.server, 1);
     CHECK(std::llabs(r.offsetMs - 90000) <= 2);
@@ -2373,7 +2385,7 @@ static void testNtpSync() {
     two.now = &now;
     two.offsetOf["x.test"] = -4000;
     ntp::Clock c2;
-    const auto r2 = ntp::syncOnce(two, raw, c2, {"x.test"});
+    const auto r2 = ntp::syncOnce(two, raw, testRandom, c2, {"x.test"});
     CHECK(r2.ok && r2.queries == 3 && r2.delayMs <= 30);
 
     // an answer that took over 5 s is ignored, and so is a forged one
@@ -2382,18 +2394,18 @@ static void testNtpSync() {
     slow.offsetOf["s.test"] = 1000;
     slow.tripMs["s.test"] = 6000;
     ntp::Clock c3;
-    CHECK(!ntp::syncOnce(slow, raw, c3, {"s.test"}).ok);
+    CHECK(!ntp::syncOnce(slow, raw, testRandom, c3, {"s.test"}).ok);
     CHECK(!c3.synced());
     FakeNtp forged;
     forged.now = &now;
     forged.offsetOf["f.test"] = 1000;
     forged.forge = true;
-    CHECK(!ntp::syncOnce(forged, raw, c3, {"f.test"}).ok);
+    CHECK(!ntp::syncOnce(forged, raw, testRandom, c3, {"f.test"}).ok);
 
     // nobody answers: the clock keeps what it had
     FakeNtp none;
     none.now = &now;
-    CHECK(!ntp::syncOnce(none, raw, clock, {"a.test", "b.test"}).ok);
+    CHECK(!ntp::syncOnce(none, raw, testRandom, clock, {"a.test", "b.test"}).ok);
     CHECK(clock.synced());
     CHECK(std::llabs(clock.offsetMs() - 90000) <= 2);
     CHECK(!ntp::servers().empty());
@@ -2436,7 +2448,7 @@ static void testNtpSchedule() {
             return inner.exchange(h, p, t);
         }
     } counting(net, rounds);
-    ntp::run(counting, [&]() { return now; }, clock, stop, sleeper, [&](const std::string& l) { log.push_back(l); }, {"pool"});
+    ntp::run(counting, [&]() { return now; }, testRandom, clock, stop, sleeper, [&](const std::string& l) { log.push_back(l); }, {"pool"});
     CHECK(clock.synced());
     CHECK(std::llabs(clock.offsetMs() - 7000) <= 2);
     CHECK(slept >= (30 + 60) * 1000LL + 3600 * 1000LL);  // two failures backed off, then an hour after the success
@@ -2445,7 +2457,7 @@ static void testNtpSchedule() {
     FakeNtp idle;
     idle.now = &now;
     ntp::Clock c2;
-    ntp::run(idle, [&]() { return now; }, c2, []() { return true; }, sleeper, {}, {"pool"});
+    ntp::run(idle, [&]() { return now; }, testRandom, c2, []() { return true; }, sleeper, {}, {"pool"});
     CHECK(idle.asked.empty());
 }
 
@@ -2496,7 +2508,7 @@ static void testNtpUdp() {
     ahead = 3600000;  // the "server" is one hour ahead
     std::thread t1(serve, 3);
     ntp::Clock clock;
-    const auto r = ntp::syncOnce(*net, rawNow, clock, {"127.0.0.1"});  // three queries, the shortest trip wins
+    const auto r = ntp::syncOnce(*net, rawNow, testRandom, clock, {"127.0.0.1"});  // three queries, the shortest trip wins
     t1.join();
     CHECK(r.ok && r.queries >= 1);
     CHECK(std::llabs(clock.offsetMs() - 3600000) < 200);
@@ -2504,7 +2516,7 @@ static void testNtpUdp() {
     // an answer from another port is not ours: ignored, and the wait ends without a clock
     spoof = true;
     std::thread t2(serve, 1);
-    const ntp::Packet req = ntp::makeRequest(rawNow());
+    const ntp::Packet req = ntp::makeRequest(kNonce);
     CHECK(net->exchange("127.0.0.1", req, 300).empty());
     t2.join();
 
@@ -2524,9 +2536,11 @@ public:
     int httpStatus = 200;
     bool unreachable = false;
     int answerAfter = 3;
+    std::function<void()> onStart;  ///< What webMAN does to the game list when the request arrives.
     std::vector<std::string> requested;
     void start(const std::string& url, std::size_t) override {
         requested.push_back(url);
+        if (onStart) onStart();
         steps_ = 0;
         state_ = unreachable ? http::State::Failed : http::State::Running;
     }
@@ -2740,6 +2754,107 @@ static void testRefreshFailures() {
     }
 }
 
+static void testUpdateGamesScreen() {
+    const std::string root = tempDir("updscreen");
+    const std::string hdd = root + "/dev_hdd0";
+    fsx::makeDirs(hdd + "/xmlhost/game_plugin");
+    const std::string sortedBefore = webmanList({{"Alpha Protocol (USA)", "Alpha Protocol (USA)"}, {"Resistance 3 (USA)", "Resistance 3 (USA)"}});
+    touch(hdd + "/xmlhost/game_plugin/mygames.xml", sortedBefore);
+    platform::Env env;
+    env.appDir = hdd + "/hometidy";
+    env.xmlPath = hdd + "/xmlhost/game_plugin/mygames.xml";
+    env.deviceRoot = root;
+    env.storageOk = true;
+    gfx::Canvas canvas(1280, 720, loadFont(false), loadFont(true));
+
+    // webMAN is not running: the screen says so and the list stays as it was
+    {
+        App app(canvas, env);
+        for (int i = 0; i < 6; ++i) {
+            app.update({});
+            app.draw();
+        }
+        app.update(press('r'));  // second card: Update games
+        app.update(press('A'));
+        CHECK(app.screen() == App::Screen::Update);
+        app.draw();  // the intro
+        app.update(press('B'));
+        CHECK(app.screen() == App::Screen::Home);
+        app.update(press('A'));
+        app.update(press('A'));  // start: the host has no network, so the request fails at once
+        app.update({});
+        app.draw();
+        CHECK(app.screen() == App::Screen::Update);
+        std::string text;
+        CHECK(fsx::readFile(env.xmlPath, text) && text == sortedBefore);
+        app.update(press('A'));  // back
+        CHECK(app.screen() == App::Screen::Home);
+    }
+
+    // webMAN rewrites the list in its own order with a new game: the app leaves it sorted
+    {
+        auto web = std::make_unique<FakeWebman>();
+        FakeWebman* fake = web.get();
+        fake->onStart = [&]() {
+            touch(env.xmlPath, webmanList({{"Resistance 3 (USA)", "Resistance 3 (USA)"}, {"Resistance 2 (USA)", "Resistance 2 (USA)"}, {"Alpha Protocol (USA)", "Alpha Protocol (USA)"}}));
+        };
+        App app(canvas, env, std::move(web));
+        for (int i = 0; i < 6; ++i) {
+            app.update({});
+            app.draw();
+        }
+        app.update(press('r'));
+        app.update(press('A'));
+        app.update(press('A'));  // start
+        CHECK(app.screen() == App::Screen::Update);
+        CHECK_EQ(fake->requested, (std::vector<std::string>{"http://127.0.0.1/refresh.ps3"}));
+        // real time: the list must stay the same for 3 s before the app trusts it, then 2 s of re-checking
+        for (int i = 0; i < 300; ++i) {
+            app.update({});
+            app.draw();
+            platform::sleepMs(20);
+        }
+        CHECK(app.screen() == App::Screen::Update);
+        std::string now;
+        CHECK(fsx::readFile(env.xmlPath, now));
+        const auto list = mygames::List::parse(now);
+        CHECK(list.has_value() && list->segments()[0].games.size() == 3);
+        if (list) {
+            CHECK_EQ(list->segments()[0].games[0].title, std::string("Alpha Protocol (USA)"));
+            CHECK_EQ(list->segments()[0].games[1].title, std::string("Resistance 2 (USA)"));
+            CHECK_EQ(list->segments()[0].games[2].title, std::string("Resistance 3 (USA)"));
+        }
+        app.update(press('A'));
+        CHECK(app.screen() == App::Screen::Home);
+        app.draw();
+        CHECK(fsx::listDir(env.appDir + "/backup").size() >= 2);  // before the refresh, and as webMAN wrote it
+    }
+}
+
+static void testClockText() {
+    ntp::Clock clock;
+    const long long utc = at("2027-07-01T12:00:00");
+    const ntp::Local winter = ntp::toLocal(at("2027-01-01T12:00:00"), -180, false);
+    const std::string waiting = App::clockText(clock, winter);
+    CHECK(waiting.find("2027-01-01 09:00") != std::string::npos);
+    CHECK(waiting.find("UTC-03:00") != std::string::npos);
+    CHECK(waiting.find("waiting for the network") != std::string::npos);
+    CHECK(App::clockSkewText(clock).empty());  // nothing to say before a measurement
+
+    clock.set(1500, 0, 0);  // synced with the first server, a second and a half ahead
+    const std::string synced = App::clockText(clock, ntp::toLocal(utc, -300, false));
+    CHECK(synced.find("2027-07-01 08:00") != std::string::npos);
+    CHECK(synced.find("UTC-04:00 (summer time)") != std::string::npos);  // the date, not the console switch
+    CHECK(synced.find("synced with pool.ntp.org") != std::string::npos);
+    CHECK(App::clockSkewText(clock).empty());  // a second is fine
+
+    clock.set(2 * 3600 * 1000LL + 3 * 60 * 1000LL, 1, 0);
+    CHECK(App::clockSkewText(clock).find("2 h 03 min") != std::string::npos);
+    clock.set(-7 * 60 * 1000LL, 1, 0);  // the console is ahead: same size of warning
+    CHECK(App::clockSkewText(clock).find("7 min") != std::string::npos);
+    CHECK(App::clockText(clock, winter).find("time.cloudflare.com") != std::string::npos);
+}
+
 int main() {
     testNormalize();
     testCleanTitle();
@@ -2794,6 +2909,8 @@ int main() {
     testRefreshNothingNew();
     testRefreshIcons();
     testRefreshFailures();
+    testUpdateGamesScreen();
+    testClockText();
     if (g_failed) {
         std::printf("%d check(s) failed\n", g_failed);
         return 1;

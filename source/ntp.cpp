@@ -13,13 +13,6 @@ constexpr int kMaxDelayMs = 5000;
 constexpr int kQueriesPerServer = 3;
 constexpr int kTimeoutMs = 2000;
 
-void put(std::uint8_t* out, long long unixMs) {
-    const std::uint64_t secs = std::uint64_t(unixMs / 1000 + kNtpToUnixSeconds) & 0xFFFFFFFFULL;
-    const std::uint64_t frac = (std::uint64_t(unixMs % 1000) << 32) / 1000;
-    for (int i = 0; i < 4; ++i) out[i] = std::uint8_t(secs >> (24 - 8 * i));
-    for (int i = 0; i < 4; ++i) out[4 + i] = std::uint8_t(frac >> (24 - 8 * i));
-}
-
 // Unix milliseconds of an NTP timestamp. The seconds wrap in 2036: the era is the one that lands closest to `nearMs`
 // (the local clock), so the reading stays right past the rollover.
 long long get(const std::uint8_t* in, long long nearMs) {
@@ -103,14 +96,15 @@ bool inDst(Region r, long long utc, int zoneMinutes) {
 
 }  // namespace
 
-Packet makeRequest(long long t1UnixMs) {
+Packet makeRequest(std::uint64_t nonce) {
     Packet p{};
     p[0] = 0x23;  // leap indicator 0, version 4, mode 3 (client)
-    put(&p[40], t1UnixMs);
+    if (nonce == 0) nonce = 1;  // an all-zero field reads as "no timestamp"
+    for (int i = 0; i < 8; ++i) p[40 + std::size_t(i)] = std::uint8_t(nonce >> (56 - 8 * i));
     return p;
 }
 
-std::optional<Sample> readReply(const std::vector<std::uint8_t>& reply, const Packet& request, long long t4UnixMs) {
+std::optional<Sample> readReply(const std::vector<std::uint8_t>& reply, const Packet& request, long long t1, long long t4UnixMs) {
     if (reply.size() < kPacketSize) return std::nullopt;
     const std::uint8_t b0 = reply[0];
     const int leap = b0 >> 6, version = (b0 >> 3) & 7, mode = b0 & 7, stratum = reply[1];
@@ -118,7 +112,6 @@ std::optional<Sample> readReply(const std::vector<std::uint8_t>& reply, const Pa
     if (std::memcmp(&reply[24], &request[40], 8) != 0) return std::nullopt;  // must echo our transmit timestamp
     if (allZero(&reply[40], 8)) return std::nullopt;
 
-    const long long t1 = get(&request[40], t4UnixMs);
     const long long t2 = get(&reply[32], t4UnixMs);
     const long long t3 = get(&reply[40], t4UnixMs);
     Sample s;
@@ -211,16 +204,17 @@ const std::vector<std::string>& servers() {
     return list;
 }
 
-SyncResult syncOnce(Transport& net, const std::function<long long()>& rawUnixMs, Clock& clock, const std::vector<std::string>& hosts) {
+SyncResult syncOnce(Transport& net, const std::function<long long()>& rawUnixMs, const std::function<std::uint64_t()>& random, Clock& clock,
+                    const std::vector<std::string>& hosts) {
     SyncResult r;
     for (std::size_t i = 0; i < hosts.size(); ++i) {
         std::optional<Sample> best;
         for (int q = 0; q < kQueriesPerServer; ++q) {
             const long long t1 = rawUnixMs();
-            const Packet req = makeRequest(t1);
+            const Packet req = makeRequest(random());
             const std::vector<std::uint8_t> reply = net.exchange(hosts[i], req, kTimeoutMs);
             ++r.queries;
-            const auto s = readReply(reply, req, rawUnixMs());
+            const auto s = readReply(reply, req, t1, rawUnixMs());
             if (s && s->delayMs <= kMaxDelayMs && (!best || s->delayMs < best->delayMs)) best = s;
         }
         if (best) {
@@ -242,11 +236,12 @@ int nextDelaySeconds(bool ok, int failuresInARow) {
     return std::min(wait, 600);
 }
 
-void run(Transport& net, const std::function<long long()>& rawUnixMs, Clock& clock, const std::function<bool()>& stop,
+void run(Transport& net, const std::function<long long()>& rawUnixMs, const std::function<std::uint64_t()>& random, Clock& clock,
+         const std::function<bool()>& stop,
          const std::function<void(int)>& sleepMs, const std::function<void(const std::string&)>& log, const std::vector<std::string>& hosts) {
     int failures = 0;
     while (!stop()) {
-        const SyncResult r = syncOnce(net, rawUnixMs, clock, hosts);
+        const SyncResult r = syncOnce(net, rawUnixMs, random, clock, hosts);
         failures = r.ok ? 0 : failures + 1;
         if (log) {
             char b[160];

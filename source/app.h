@@ -11,17 +11,29 @@
 #include "gfx.h"
 #include "library.h"
 #include "platform.h"
+#include "refresh.h"
 #include "sorter.h"
 #include "tasks.h"
 
 class App {
 public:
-    enum class Screen { Loading, Home, SortPreview, SortConfirm, SortDone, Mark, Covers, Message };
+    enum class Screen { Loading, Home, SortPreview, SortConfirm, SortDone, Mark, Covers, Update, Message };
 
     /// Args:
     ///     canvas: Drawing surface; must outlive the app.
     ///     env: Storage locations from platform::init().
-    App(gfx::Canvas& canvas, platform::Env env);
+    ///     http: HTTP client for the cover update and for asking webMAN to refresh; the platform's when null.
+    App(gfx::Canvas& canvas, platform::Env env, std::unique_ptr<http::Client> http = nullptr);
+
+    /// The clock line of the home screen: "Clock  2027-01-01 12:34  UTC-03:00 (summer time)  synced with pool.ntp.org".
+    ///
+    /// Args:
+    ///     clock: The app clock.
+    ///     local: Local time by that clock.
+    static std::string clockText(const ntp::Clock& clock, const ntp::Local& local);
+
+    /// Warning for a console clock that is 5 minutes or more from the true time ("... off by 2 h 03 min ..."), or empty.
+    static std::string clockSkewText(const ntp::Clock& clock);
 
     /// Handles one frame of input.
     void update(const platform::Input& in);
@@ -69,6 +81,14 @@ private:
     void drawCovers();
     void startCovers();
     void linkIcons();
+    void enterUpdate();
+    void updateUpdate(const platform::Input& in);
+    void drawUpdate();
+    void startUpdate();
+    void finishUpdate();
+    void loadListStats();                                   ///< Reads the game list and counts its games and the moves a sort would make.
+    std::string coverFor(const std::string& base) const;    ///< Cover next to a game image ("/dev_hdd0/PS3ISO/A"), empty when there is none.
+    std::string failureText() const;
     std::optional<tasks::SortPlan> planSort(const std::string& xml) const;  ///< tasks::planSort with the title ids read from the game folders.
     void drawBar(int x, int y, int w, double fraction, bool unknown);
     void drawMessage();
@@ -121,6 +141,9 @@ private:
     // covers
     std::unique_ptr<http::Client> http_;
     std::unique_ptr<coversync::Sync> sync_;
+    // update games
+    std::unique_ptr<refresh::Refresher> refresher_;
+    bool updateFinished_ = false;  ///< finishUpdate() ran for the current refresher_.
     int iconsLinked_ = 0;          ///< Game list icons linked by the last linkIcons().
     bool iconsFailed_ = false;     ///< The game list could not be updated.
     // message / toast

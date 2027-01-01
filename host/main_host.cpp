@@ -17,6 +17,7 @@ struct Step {
     platform::Input in;
     const char* shot;  // file name to save after the step, or nullptr
     int wait;          // extra frames before capturing
+    int sleepMs = 0;   // real time to let pass (the update games screen works on the clock), frame by frame
 };
 
 platform::Input key(char k) {
@@ -81,16 +82,23 @@ int main(int argc, char** argv) {
         {{}, "01_home.png", 6},          {key('A'), "02_sort.png", 2},      {key('R'), "03_sort_ps2.png", 1},
         {key('L'), nullptr, 0},          {key('2'), "04_sort_scroll.png", 1}, {key('A'), "05_confirm.png", 1},
         {key('A'), nullptr, 0},          {{}, "06_done.png", 12},           {key('B'), "07_home_after.png", 1},
-        {key('r'), nullptr, 0},          {key('A'), "08_mark.png", 2},      {key('A'), "09_marked.png", 2},
+        {key('r'), nullptr, 0},          {key('r'), nullptr, 0},            {key('A'), "08_mark.png", 2},      {key('A'), "09_marked.png", 2},
         {key('A'), "10_unmarked.png", 2}, {key('R'), "11_mark_ps2.png", 2}, {key('d'), nullptr, 0},
         {key('r'), "12_mark_row2.png", 2}, {key('B'), "13_home.png", 2},
         {key('r'), nullptr, 0},          {key('A'), "14_covers_intro.png", 1}, {key('A'), nullptr, 0},
         {{}, "15_covers_reading.png", 3}, {{}, "16_covers_downloading.png", 40}, {{}, "17_covers_downloading2.png", 400},
         {{}, "18_covers_done.png", 6000}, {key('A'), "19_home_end.png", 1},
+        {key('l'), nullptr, 0},          {key('l'), nullptr, 0},            {key('A'), "20_update_intro.png", 1},
+        {key('A'), "21_update_asking.png", 1}, {{}, "22_update_settling.png", 8, 1500}, {{}, "23_update_done.png", 2, 5500},
+        {key('A'), "24_home_updated.png", 1},
     };
     for (const Step& s : tour) {
         app.update(s.in);
         for (int i = 0; i < s.wait; ++i) app.update({});
+        for (int t = 0; t < s.sleepMs; t += 20) {
+            platform::sleepMs(20);
+            app.update({});
+        }
         app.draw();
         if (s.shot) save(canvas, out + "/" + s.shot);
     }

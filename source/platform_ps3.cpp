@@ -6,6 +6,8 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+#include <lv2/system.h>
+#include <sys/mutex.h>
 #include <sys/process.h>
 #include <sys/systime.h>
 #include <sys/thread.h>
@@ -86,6 +88,24 @@ padData g_lastPad[7];  // ioPadGetData only fills the data when the input change
 bool g_lastValid[7] = {false, false, false, false, false, false, false};
 std::string g_appDir;
 FILE* g_log = nullptr;
+// The log is written by the main thread and by the clock worker: one at a time, and never after the file is closed.
+sys_mutex_t g_logLock = 0;
+bool g_logLockReady = false;
+struct LogGuard {
+    LogGuard() {
+        if (g_logLockReady) sysMutexLock(g_logLock, 0);
+    }
+    ~LogGuard() {
+        if (g_logLockReady) sysMutexUnlock(g_logLock);
+    }
+};
+
+// 64 bits the console's random number generator gives; the timebase mixed in keeps the nonce unpredictable if it fails.
+std::uint64_t randomBits() {
+    std::uint64_t v = 0;
+    if (sysGetRandomNumber(&v, sizeof v) != 0) v = 0;
+    return v ^ (static_cast<std::uint64_t>(sysGetSystemTime()) * 0x9E3779B97F4A7C15ULL);
+}
 
 // ---- clock ----
 ntp::Clock g_clock;
@@ -95,7 +115,7 @@ bool g_netUp = false;
 // The background NTP worker: a lv2 thread that lives until the process ends.
 void clockThread(void*) {
     const std::unique_ptr<ntp::Transport> net = ntp::makeUdpTransport();
-    ntp::run(*net, []() { return platform::rawUnixMs(); }, g_clock, []() { return g_stopClock.load(); },
+    ntp::run(*net, []() { return platform::rawUnixMs(); }, randomBits, g_clock, []() { return g_stopClock.load(); },
              [](int ms) { usleep(static_cast<useconds_t>(ms) * 1000); }, [](const std::string& line) { platform::log("%s", line.c_str()); });
     sysThreadExit(0);
 }
@@ -221,6 +241,11 @@ Env init() {
     ioPadInit(7);
     g_padReady = true;
 
+    sys_mutex_attr_t lockAttr;
+    sysMutexAttrInitialize(lockAttr);
+    strncpy(lockAttr.name, "htlog", sizeof lockAttr.name);
+    g_logLockReady = sysMutexCreate(&g_logLock, &lockAttr) == 0;
+
     // Keep the last two runs of the log: a crash leaves the previous one readable.
     fsx::makeDirs(env.appDir);
     fsx::removeFile(env.appDir + "/hometidy.prev.log");
@@ -240,8 +265,11 @@ std::unique_ptr<http::Client> makeHttp(const Env& env) {
 
 void shutdown() {
     g_stopClock = true;  // the worker is not joined: it may be inside a name lookup, and the process ends anyway
-    if (g_log) fclose(g_log);
-    g_log = nullptr;
+    {
+        LogGuard lock;  // the worker may still log: after this it finds no file and writes nothing
+        if (g_log) fclose(g_log);
+        g_log = nullptr;
+    }
     if (g_padReady) ioPadEnd();
     g_padReady = false;
     sysUtilUnregisterCallback(SYSUTIL_EVENT_SLOT0);
@@ -342,6 +370,7 @@ void sleepMs(int ms) {
 }
 
 void log(const char* fmt, ...) {
+    LogGuard lock;
     if (!g_log) return;
     va_list ap;
     va_start(ap, fmt);
