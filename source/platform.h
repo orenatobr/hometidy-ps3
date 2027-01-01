@@ -29,6 +29,7 @@ struct Env {
     std::string xmlPath;               ///< The webMAN game list (mygames.xml).
     std::vector<library::Root> roots;  ///< ISO folders to scan for covers.
     std::string wmtmpDir;              ///< webMAN's cache, where it lists the games of NTFS drives.
+    std::string bootFlag;              ///< The file webMAN's boot script drops to ask for a boot run (see bootsync.h).
     std::string deviceRoot;            ///< Put before a "/dev_..." path read from the game list; empty on the console.
     bool storageOk = false;            ///< The console storage could be opened.
     bool circleConfirms = false;       ///< Circle is "enter" (Japanese layout) instead of cross.
@@ -63,6 +64,21 @@ ntp::Local localNow();
 /// Starts the background NTP worker (once; call after init()). It keeps running until the app ends, syncs about
 /// every hour and retries with a growing wait when the network is down, so it is harmless offline.
 void startClock();
+
+/// Seconds since the console booted.
+long long uptimeSeconds();
+
+/// A monotonic clock in milliseconds.
+long long tickMs();
+
+/// 64 random bits that cannot be guessed from the clock.
+std::uint64_t randomBits();
+
+/// Opens the network (once); false when it could not be opened.
+bool networkUp();
+
+/// Sets the console clock to the given unix time in milliseconds. False when the system refuses.
+bool setConsoleClock(long long utcMs);
 
 /// "YYYYMMDD_HHMMSS" in local time by the app clock.
 std::string timestamp();
