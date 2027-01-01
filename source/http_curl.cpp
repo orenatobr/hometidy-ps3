@@ -32,6 +32,10 @@ public:
         status_ = 0;
         error_.clear();
         tooLarge_ = false;
+        // webMAN's own web server on this console is the one plain-http address the app talks to. It answers itself
+        // (no redirect is followed) and may take a while to answer a refresh, so it gets a long total timeout instead
+        // of the low-speed rule.
+        const bool local = url.compare(0, 16, "http://127.0.0.1") == 0 && (url.size() == 16 || url[16] == '/' || url[16] == ':');
         easy_ = curl_easy_init();
         if (!easy_) return fail("could not start the transfer");
         curl_easy_setopt(easy_, CURLOPT_URL, url.c_str());
@@ -41,17 +45,21 @@ public:
         curl_easy_setopt(easy_, CURLOPT_NOPROGRESS, 0L);
         curl_easy_setopt(easy_, CURLOPT_XFERINFOFUNCTION, &CurlClient::onProgress);
         curl_easy_setopt(easy_, CURLOPT_XFERINFODATA, this);
-        curl_easy_setopt(easy_, CURLOPT_FOLLOWLOCATION, 1L);
+        curl_easy_setopt(easy_, CURLOPT_FOLLOWLOCATION, local ? 0L : 1L);
         curl_easy_setopt(easy_, CURLOPT_MAXREDIRS, 5L);
-        curl_easy_setopt(easy_, CURLOPT_PROTOCOLS, CURLPROTO_HTTPS);  // never plain http, also after a redirect
+        curl_easy_setopt(easy_, CURLOPT_PROTOCOLS, local ? CURLPROTO_HTTP : CURLPROTO_HTTPS);  // plain http only for webMAN, never after a redirect
         curl_easy_setopt(easy_, CURLOPT_REDIR_PROTOCOLS, CURLPROTO_HTTPS);
         curl_easy_setopt(easy_, CURLOPT_SSL_VERIFYPEER, 1L);
         curl_easy_setopt(easy_, CURLOPT_SSL_VERIFYHOST, 2L);
         curl_easy_setopt(easy_, CURLOPT_CAINFO, ca_.c_str());
         curl_easy_setopt(easy_, CURLOPT_ACCEPT_ENCODING, "");  // gzip: the cover lists shrink by about 80%
         curl_easy_setopt(easy_, CURLOPT_CONNECTTIMEOUT, 20L);
-        curl_easy_setopt(easy_, CURLOPT_LOW_SPEED_LIMIT, 1L);  // give up when nothing arrives for 30 s
-        curl_easy_setopt(easy_, CURLOPT_LOW_SPEED_TIME, 30L);
+        if (local) {
+            curl_easy_setopt(easy_, CURLOPT_TIMEOUT, 170L);
+        } else {
+            curl_easy_setopt(easy_, CURLOPT_LOW_SPEED_LIMIT, 1L);  // give up when nothing arrives for 30 s
+            curl_easy_setopt(easy_, CURLOPT_LOW_SPEED_TIME, 30L);
+        }
         curl_easy_setopt(easy_, CURLOPT_NOSIGNAL, 1L);
         if (headOnly) curl_easy_setopt(easy_, CURLOPT_NOBODY, 1L);
         curl_easy_setopt(easy_, CURLOPT_HEADERFUNCTION, &CurlClient::onHeader);

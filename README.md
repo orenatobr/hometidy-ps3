@@ -1,10 +1,11 @@
 # HomeTidy for PS3
 
-A PS3 homebrew app for consoles with custom firmware and webMAN MOD. It does three chores you would otherwise do over FTP:
+A PS3 homebrew app for consoles with custom firmware and webMAN MOD. It does four chores you would otherwise do over FTP:
 
 1. **Sort game list**: puts the webMAN game list (`mygames.xml`) in order, A to Z. Games of one series go by release date (see [Series table](#series-table)). Homebrew and emulator ROMs go after the games (ROMs grouped by system), see [Homebrew and ROMs](#homebrew-and-roms).
-2. **Mark as completed**: draws a green check on the cover of a game you finished. You can remove it later.
-3. **Update covers**: compares the cover next to each PS3, PS2 and PS1 game with the cover repository and downloads the ones that are missing or different, with a progress bar that names the image being downloaded.
+2. **Update games**: asks webMAN to refresh the game list (what you would do after adding or removing a game) and sorts the result in the same step, so the list never comes back in webMAN's order. See [Update games](#update-games).
+3. **Mark as completed**: draws a green check on the cover of a game you finished. You can remove it later.
+4. **Update covers**: compares the cover next to each PS3, PS2 and PS1 game with the cover repository and downloads the ones that are missing or different, with a progress bar that names the image being downloaded.
 
 All three include the games on an NTFS external drive (see [Games on an NTFS drive](#games-on-an-ntfs-drive)).
 
@@ -33,6 +34,25 @@ Needs a console with custom firmware and webMAN MOD (written for the setup of th
 The badge is the same one the `ps3tweaks` FTP cover marker draws (a green rounded square with a white check, about 15% of the cover), so covers marked by either tool are recognized by both.
 
 webMAN rebuilds `mygames.xml` when you refresh its list, and that puts its own order back. Run **Sort game list** again after a refresh. Close the app and open the game column again to see the new order.
+
+## Update games
+
+webMAN's own Refresh (SELECT+L3, or the Refresh button of its web page) scans the game folders and the NTFS drives and writes `mygames.xml` in its own order, which undoes the sort. **Update games** does the same refresh and leaves the list sorted:
+
+1. It saves a copy of the list (`backup/mygames_<time>_before_refresh.xml`).
+2. It asks webMAN's web server on the console itself (`http://127.0.0.1/refresh.ps3`, the command behind the Refresh button).
+3. It waits until the list has been rewritten and has stayed the same for 3 seconds (if webMAN seems to change nothing, it waits 15 seconds after its answer in case the rewrite is late). It gives up after 3 minutes.
+4. It sorts the new list like **Sort game list** (the sort keeps its own copy of webMAN's version), links the covers of games webMAN gave its placeholder icon, and looks at the file again after 2 seconds.
+
+The end screen lists the games added and removed and how many entries moved. If webMAN does not answer (not running, or its web server is off) nothing is written; use webMAN's Refresh and then **Sort game list**. Close the app and open the game column again to see the new list.
+
+## The clock
+
+A background worker keeps the app's own clock right. It asks `pool.ntp.org` (then `time.cloudflare.com`, then `time.google.com`) over UDP port 123 when the app starts and again every hour, and retries after 30 seconds, doubling up to 10 minutes, while the network is down. It runs on its own thread, so no screen waits for it, and it stops when the app ends. Each request carries a random nonce that the reply must echo, and the reply must come from the address and port asked; of 3 queries the one with the shortest round trip sets the offset.
+
+The local time is that UTC plus the console's time zone (`Settings > Date and Time Settings`). Daylight saving time is worked out from the date for the zones whose rule is the common one: US and Canada (UTC-9 to UTC-4, and UTC-3:30), European Union (UTC+0, +1, +2), south-east Australia (UTC+9:30, +10) and New Zealand (UTC+12). Any other zone follows the console's own Summer Time switch (Brasilia, UTC-3, has no daylight saving time). The console only keeps an offset, so a zone that shares its offset with a region with another rule gets that region's rule, so the hour can be off by one in such a zone (Colombia and Arizona, for example) while that rule is in force.
+
+The clock stamps the backup names and is shown at the bottom of the home screen. The worker only reads the time: it does not change the console's clock, so when that clock is 5 minutes or more off the home screen warns you (secure connections, like the cover update, check the console clock).
 
 ## Games on an NTFS drive
 
@@ -68,7 +88,7 @@ Patterns are matched as whole words against the lowercase title without punctuat
 
 ```text
 /dev_hdd0/hometidy/
-  backup/mygames_<date>_<time>.xml      game list backups
+  backup/mygames_<date>_<time>.xml      game list backups (the sort, and "Update games": ..._before_refresh and ..._icons)
   backup/covers/<hash>_<name>.png       original covers
   backup/replaced/<hash>_<name>.PNG     disc icons replaced by a restored cover
   ntfs/<platform>_<name>.png            copy of each NTFS game's cover

@@ -11,6 +11,7 @@ SYS_PROCESS_PARAM(1001, 0x200000);
 int main(int, char**) {
     platform::Env env = platform::init();
     platform::log("HomeTidy start: storageOk=%d circleConfirms=%d", env.storageOk, env.circleConfirms);
+    platform::startClock();
 
     int width = 0, height = 0;
     if (!ps3::videoInit(width, height)) {

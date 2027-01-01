@@ -78,6 +78,34 @@ enum class Id {
     CvLinked,          // "%d icons linked in the game list"
     CoversLinkedHint,
     NtfsStatus,        // "%d on NTFS drives"
+    UpdateTitle,
+    UpdateDesc,
+    UpdateIntro,
+    UpdateVia,         // "Through webMAN's web server on this console"
+    UpAsking,
+    UpSettling,
+    UpRechecking,
+    UpDone,
+    UpAdded,           // "%d added"
+    UpRemoved,         // "%d removed"
+    UpMoved,           // "%d moved into place"
+    UpIcons,           // "%d covers linked"
+    UpNoChange,
+    UpBefore,          // "Copy from before the refresh"
+    UpRecheckOk,
+    UpRecheckBad,
+    UpFailUnreachable,
+    UpFailRejected,
+    UpFailTimeout,
+    UpFailBackup,
+    UpFailWrite,
+    UpKeepOn,          // "Keep the console on."
+    UpCloseHint,
+    ClockLabel,        // "Clock"
+    ClockSynced,       // "synced with %s"
+    ClockWaiting,
+    ClockSummer,       // "summer time"
+    ClockOff,          // "The console clock is off by %s. Set it in Settings > Date and Time Settings: secure connections check it."
     Count_
 };
 

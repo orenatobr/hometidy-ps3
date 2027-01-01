@@ -6,11 +6,17 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+#include <lv2/system.h>
+#include <sys/mutex.h>
 #include <sys/process.h>
+#include <sys/systime.h>
+#include <sys/thread.h>
 #include <sysutil/sysutil.h>
 #include <sysutil/video.h>
 #include <time.h>
 #include <unistd.h>
+
+#include <atomic>
 
 #include <io/pad.h>
 
@@ -19,6 +25,7 @@
 #include "http_curl.h"
 #include "inter_bold_ttf.h"
 #include "inter_regular_ttf.h"
+#include "ntp_udp.h"
 #include "platform.h"
 #include "platform_ps3.h"
 
@@ -81,6 +88,37 @@ padData g_lastPad[7];  // ioPadGetData only fills the data when the input change
 bool g_lastValid[7] = {false, false, false, false, false, false, false};
 std::string g_appDir;
 FILE* g_log = nullptr;
+// The log is written by the main thread and by the clock worker: one at a time, and never after the file is closed.
+sys_mutex_t g_logLock = 0;
+bool g_logLockReady = false;
+struct LogGuard {
+    LogGuard() {
+        if (g_logLockReady) sysMutexLock(g_logLock, 0);
+    }
+    ~LogGuard() {
+        if (g_logLockReady) sysMutexUnlock(g_logLock);
+    }
+};
+
+// 64 bits the console's random number generator gives; the timebase mixed in keeps the nonce unpredictable if it fails.
+std::uint64_t randomBits() {
+    std::uint64_t v = 0;
+    if (sysGetRandomNumber(&v, sizeof v) != 0) v = 0;
+    return v ^ (static_cast<std::uint64_t>(sysGetSystemTime()) * 0x9E3779B97F4A7C15ULL);
+}
+
+// ---- clock ----
+ntp::Clock g_clock;
+std::atomic<bool> g_stopClock{false};
+bool g_netUp = false;
+
+// The background NTP worker: a lv2 thread that lives until the process ends.
+void clockThread(void*) {
+    const std::unique_ptr<ntp::Transport> net = ntp::makeUdpTransport();
+    ntp::run(*net, []() { return platform::rawUnixMs(); }, randomBits, g_clock, []() { return g_stopClock.load(); },
+             [](int ms) { usleep(static_cast<useconds_t>(ms) * 1000); }, [](const std::string& line) { platform::log("%s", line.c_str()); });
+    sysThreadExit(0);
+}
 
 // Directions repeat after 20 frames, then every 5; buttons fire once per press.
 bool fire(Held& h, bool down, bool repeat) {
@@ -203,6 +241,11 @@ Env init() {
     ioPadInit(7);
     g_padReady = true;
 
+    sys_mutex_attr_t lockAttr;
+    sysMutexAttrInitialize(lockAttr);
+    strncpy(lockAttr.name, "htlog", sizeof lockAttr.name);
+    g_logLockReady = sysMutexCreate(&g_logLock, &lockAttr) == 0;
+
     // Keep the last two runs of the log: a crash leaves the previous one readable.
     fsx::makeDirs(env.appDir);
     fsx::removeFile(env.appDir + "/hometidy.prev.log");
@@ -212,8 +255,7 @@ Env init() {
 }
 
 std::unique_ptr<http::Client> makeHttp(const Env& env) {
-    static bool netUp = false;
-    if (!netUp) netUp = netInitialize() == 0;
+    if (!g_netUp) g_netUp = netInitialize() == 0;
     // curl 7.64 reads the trusted roots from a file: write the bundle that is built into the app.
     const std::string ca = env.appDir + "/cacert.pem";
     fsx::makeDirs(env.appDir);
@@ -222,8 +264,12 @@ std::unique_ptr<http::Client> makeHttp(const Env& env) {
 }
 
 void shutdown() {
-    if (g_log) fclose(g_log);
-    g_log = nullptr;
+    g_stopClock = true;  // the worker is not joined: it may be inside a name lookup, and the process ends anyway
+    {
+        LogGuard lock;  // the worker may still log: after this it finds no file and writes nothing
+        if (g_log) fclose(g_log);
+        g_log = nullptr;
+    }
     if (g_padReady) ioPadEnd();
     g_padReady = false;
     sysUtilUnregisterCallback(SYSUTIL_EVENT_SLOT0);
@@ -288,17 +334,33 @@ std::vector<std::uint8_t> fontBytes(bool bold) {
     return std::vector<std::uint8_t>(inter_regular_ttf, inter_regular_ttf + inter_regular_ttf_size);
 }
 
-std::string timestamp() {
-    s32 tz = 0, summer = 0;
-    sysUtilGetSystemParamInt(SYSUTIL_SYSTEMPARAM_ID_TIMEZONE, &tz);      // minutes from UTC
-    sysUtilGetSystemParamInt(SYSUTIL_SYSTEMPARAM_ID_SUMMERTIME, &summer);  // 1 = daylight saving time
-    const time_t t = time(nullptr) + tz * 60 + (summer ? 3600 : 0);
-    struct tm tmv;
-    gmtime_r(&t, &tmv);
-    char buf[32];
-    strftime(buf, sizeof buf, "%Y%m%d_%H%M%S", &tmv);
-    return buf;
+long long rawUnixMs() {
+    u64 sec = 0, nsec = 0;
+    sysGetCurrentTime(&sec, &nsec);
+    return static_cast<long long>(sec) * 1000 + static_cast<long long>(nsec / 1000000);
 }
+
+const ntp::Clock& clock() { return g_clock; }
+
+ntp::Local localNow() {
+    s32 tz = 0, summer = 0;
+    sysUtilGetSystemParamInt(SYSUTIL_SYSTEMPARAM_ID_TIMEZONE, &tz);        // minutes from UTC, standard time
+    sysUtilGetSystemParamInt(SYSUTIL_SYSTEMPARAM_ID_SUMMERTIME, &summer);  // the console's own switch (1 = daylight saving time)
+    return ntp::toLocal(g_clock.utcMs(rawUnixMs()) / 1000, tz, summer != 0);
+}
+
+void startClock() {
+    static bool started = false;
+    if (started) return;
+    started = true;
+    if (!g_netUp) g_netUp = netInitialize() == 0;
+    sys_ppu_thread_t id;
+    char name[] = "hometidy_ntp";
+    const s32 rc = sysThreadCreate(&id, clockThread, nullptr, 1500, 128 * 1024, 0, name);
+    log("clock: worker %s (rc=%d)", rc == 0 ? "started" : "NOT started", int(rc));
+}
+
+std::string timestamp() { return ntp::stamp(localNow()); }
 
 void sleepMs(int ms) {
     for (; ms > 0; ms -= 50) {  // keep serving system events (PS button, quit) while waiting
@@ -308,6 +370,7 @@ void sleepMs(int ms) {
 }
 
 void log(const char* fmt, ...) {
+    LogGuard lock;
     if (!g_log) return;
     va_list ap;
     va_start(ap, fmt);
