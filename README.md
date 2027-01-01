@@ -60,16 +60,18 @@ The clock above lives while the app is open. HomeTidy can also set the **console
 
 To run it now: write `force` in `boot.flag` (a test run: it sets the clock even if it is right, to the NTP time) and open HomeTidy. With webMAN MOD you can do both over HTTP: `http://<console ip>/write.ps3/dev_hdd0/hometidy/boot.flag&t=force`, then `http://<console ip>/play.ps3?HTDY00001`. The result is in `hometidy.boot.log`. The XMB still applies the time zone and the Summer Time switch you set in `Settings > Date and Time Settings`; the run sets the true (UTC) time.
 
-**Not at every boot yet.** The idea is a webMAN boot script (`/dev_hdd0/boot_init.txt`) that writes the flag and opens the app:
+**At every boot.** A webMAN boot script writes the flag and opens the app. Create `/dev_hdd0/boot_init.txt` (webMAN runs it at start; add these lines to the file if you already have one):
 
 ```text
+# HomeTidy: set the console clock from NTP once per boot
 wait xmb
-wait 9
+wait user
+wait 5
 /write.ps3/dev_hdd0/hometidy/boot.flag&t=boot
 /play.ps3?HTDY00001
 ```
 
-On the author's console (webMAN MOD 1.47.48) the script wrote the flag, but `/play.ps3?HTDY00001` inside a script did not open the app, although the same request over HTTP does. So this is not installed by default; try it only if you are willing to check `hometidy.boot.log` after a reboot. A plugin that runs from boot on its own would need the Sony SDK.
+`wait user` holds the script until a user is logged in (the app cannot be opened from the login screen). Checked on the author's console (webMAN MOD 1.47.48) with a real restart: the app started 25 seconds after power-on, two servers answered and it quit to the XMB. Running the same script by hand through webMAN's `/play.ps3<script>` does **not** open the app; only the boot run does, so test it by restarting and reading `hometidy.boot.log`. To turn it off, delete `/dev_hdd0/boot_init.txt` (or those lines). A plugin that runs from boot on its own would need the Sony SDK, so the app is opened for a few seconds once per boot instead.
 
 ## Games on an NTFS drive
 
