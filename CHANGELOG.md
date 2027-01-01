@@ -2,6 +2,10 @@
 
 Every release lists what changed here, newest first. The section of a version is its release notes: `tools/release_notes.sh` prints it and `tools/dist.sh` refuses to package a version that has none. The version lives in `VERSION`; the app, `PARAM.SFO`, the package art and the file names (`hometidy_ps3_v<version>.pkg`) all read it, and the tag is `v<version>`.
 
+## v1.7.3
+- Fixed: the icon was gone from the XMB in 1.7.2. That version changed the package category from `HG` to `SF` to take the app out of the PSN games group, but the XMB does not list an `SF` app in the Game column at all (the same happens to other `SF` utilities), so HomeTidy could not be opened from the menu. The category is `HG` again and the icon is back. Installing 1.7.3 over 1.7.2 restores it; the app id, settings, covers and backups are the same. The boot script was not affected (it opens the app by its id). A test now checks the category is `HG`.
+- There is no other category that puts the app in a group of its own inside the Game column: the photo, music, video and TV codes move it to those columns, and the PS1/PS2/PSP and Home codes make the system start an emulator or Home for it.
+
 ## v1.7.2
 - Changed: the app is no longer in the PS3 game group. Its `PARAM.SFO` category was `HG` (HDD game), the one PSN games share, so the XMB mixed it with them when you group the game column by category. It is now `SF`, the category of the PlayStation Store and of utilities such as Reload XMB and PKG/ROM Launcher, so it gets a group of its own. The accepted codes (`HG`, `DG`, `SF`, `AP`, `AM`, `AV`, `AT`, `AS`, `BV`, `WT`, `HM`, `CB`, `GD`, `2P`, `2G`, `1P`, `PP`, `MN`, `PE`, `2D`, `SD`, `MS`) come from RPCS3, which validates the same list; the photo, music, video and TV codes would move the icon to those columns instead of Game, so they were not used. A test checks that the package category is one of them and not `HG`.
 - Nothing else changes: the app id is the same, so it installs over the old one and keeps its settings, covers and backups.

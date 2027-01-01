@@ -3004,8 +3004,8 @@ static void testBootSync() {
 
 // ------------------------------------------------------------------- pkg --
 
-// PARAM.SFO CATEGORY of the package: the codes the PS3 (and RPCS3, which validates the same list) accept. HG is the
-// HDD game group that PSN games share, and the app is not one of them.
+// PARAM.SFO CATEGORY of the package. It has to be HG (HDD game): the XMB only lists an app in the Game column with a game
+// category, and SF (tried in 1.7.2) made the icon disappear from the console altogether.
 static void testPackageCategory() {
     std::string sfo;
     CHECK(fsx::readFile("pkg/sfo.xml", sfo));
@@ -3017,7 +3017,7 @@ static void testPackageCategory() {
     cat.erase(std::remove_if(cat.begin(), cat.end(), [](char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; }), cat.end());
     static const char* const valid[] = {"GD", "DG", "HG", "AM", "AP", "AS", "AT", "AV", "BV", "WT", "HM", "CB", "SF", "2P", "2G", "1P", "PP", "MN", "PE", "2D", "SD", "MS"};
     CHECK(std::find(std::begin(valid), std::end(valid), cat) != std::end(valid));
-    CHECK_EQ(cat, std::string("SF"));
+    CHECK_EQ(cat, std::string("HG"));  // not SF: the icon vanished from the XMB
 }
 
 int main() {
