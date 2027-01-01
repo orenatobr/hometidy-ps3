@@ -23,6 +23,7 @@
 #include "fsx.h"
 #include "gfx.h"
 #include "isoinfo.h"
+#include "bootsync.h"
 #include "library.h"
 #include "mygames.h"
 #include "ntp.h"
@@ -2855,6 +2856,111 @@ static void testClockText() {
     CHECK(App::clockText(clock, winter).find("time.cloudflare.com") != std::string::npos);
 }
 
+// ---------------------------------------------------------------- bootsync --
+
+static void testBootFlag() {
+    const std::string d = tempDir("bootflag");
+    const std::string flag = d + "/boot.flag";
+    CHECK(bootsync::wanted(flag, 30) == bootsync::Wanted::No);  // no flag: a normal start
+    touch(flag);
+    CHECK(bootsync::wanted(flag, 30) == bootsync::Wanted::Yes);
+    CHECK(!fsx::exists(flag));  // taken
+    CHECK(bootsync::wanted(flag, 30) == bootsync::Wanted::No);
+    touch(flag);
+    CHECK(bootsync::wanted(flag, 600) == bootsync::Wanted::Yes);  // the edge of "just booted"
+    touch(flag);
+    CHECK(bootsync::wanted(flag, 601) == bootsync::Wanted::Stale);  // a leftover from a launch that never came
+    CHECK(!fsx::exists(flag));
+
+    // a test run ("force") is honoured at any uptime
+    bool force = false;
+    touch(flag, "force");
+    CHECK(bootsync::wanted(flag, 99999, &force) == bootsync::Wanted::Yes && force);
+    touch(flag, "");
+    CHECK(bootsync::wanted(flag, 20, &force) == bootsync::Wanted::Yes && !force);
+}
+
+struct BootWorld {
+    long long now = 1798804800000LL;  // the console clock
+    long long tick = 0;               // monotonic
+    FakeNtp net;
+    std::vector<long long> setTo;
+    bool allowSet = true;
+    std::vector<std::string> log;
+    BootWorld() { net.now = &now; }
+    bootsync::Result go(bool force = false) {
+        return bootsync::run(net, [this]() { return now; }, testRandom, [this]() { return tick; },
+                             [this](long long utc) {
+                                 if (!allowSet) return false;
+                                 setTo.push_back(utc);
+                                 now = utc;
+                                 return true;
+                             },
+                             [this](int ms) {
+                                 tick += ms;
+                                 now += ms;
+                             },
+                             [this](const std::string& l) { log.push_back(l); }, force);
+    }
+};
+
+static void testBootSync() {
+    {  // the console clock is 3 h 5 min behind: it is set once, to the time NTP says
+        BootWorld w;
+        w.net.offsetOf["pool.ntp.org"] = 3 * 3600 * 1000LL + 5 * 60 * 1000;
+        const long long before = w.now;
+        const auto r = w.go();
+        CHECK(r.synced && r.set && !r.setFailed && r.rounds == 1);
+        CHECK_EQ(int(w.setTo.size()), 1);
+        if (!w.setTo.empty()) CHECK(std::llabs(w.setTo[0] - (before + 3 * 3600 * 1000LL + 5 * 60 * 1000)) < 200);
+        CHECK(!w.log.empty());
+    }
+    {  // a clock that is right within a second is left alone
+        BootWorld w;
+        w.net.offsetOf["pool.ntp.org"] = 400;
+        const auto r = w.go();
+        CHECK(r.synced && !r.set && !r.setFailed && w.setTo.empty());
+    }
+    {  // a forced test run sets the clock even when it is right, to the NTP time
+        BootWorld w;
+        w.net.offsetOf["pool.ntp.org"] = 40;
+        const auto r = w.go(true);
+        CHECK(r.synced && r.set && w.setTo.size() == 1);
+    }
+    {  // the network comes up late: the first rounds fail, a later one answers
+        BootWorld w;
+        int calls = 0;
+        struct Late : ntp::Transport {
+            FakeNtp& inner;
+            int& calls;
+            Late(FakeNtp& i, int& c) : inner(i), calls(c) {}
+            Bytes exchange(const std::string& h, const ntp::Packet& p, int t) override {
+                if (++calls == 10) inner.offsetOf["pool.ntp.org"] = 120000;  // the second round starts here
+                return inner.exchange(h, p, t);
+            }
+        } late(w.net, calls);
+        const auto r = bootsync::run(late, [&]() { return w.now; }, testRandom, [&]() { return w.tick; },
+                                     [&](long long utc) { w.setTo.push_back(utc); return true; },
+                                     [&](int ms) { w.tick += ms; w.now += ms; }, {}, false);
+        CHECK(r.synced && r.set && r.rounds == 2);  // a round with nobody answering is 9 queries: 3 per server
+        CHECK_EQ(int(w.setTo.size()), 1);
+    }
+    {  // no network at all: it gives up at the deadline and touches nothing
+        BootWorld w;
+        const auto r = w.go();
+        CHECK(!r.synced && !r.set && w.setTo.empty());
+        CHECK(w.tick >= bootsync::kDeadlineMs);
+        CHECK(w.tick < bootsync::kDeadlineMs + 10000);
+    }
+    {  // the system refuses to set the clock: reported, not retried
+        BootWorld w;
+        w.net.offsetOf["pool.ntp.org"] = 60000;
+        w.allowSet = false;
+        const auto r = w.go();
+        CHECK(r.synced && !r.set && r.setFailed);
+    }
+}
+
 int main() {
     testNormalize();
     testCleanTitle();
@@ -2911,6 +3017,8 @@ int main() {
     testRefreshFailures();
     testUpdateGamesScreen();
     testClockText();
+    testBootFlag();
+    testBootSync();
     if (g_failed) {
         std::printf("%d check(s) failed\n", g_failed);
         return 1;

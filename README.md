@@ -54,6 +54,23 @@ The local time is that UTC plus the console's time zone (`Settings > Date and Ti
 
 The clock stamps the backup names and is shown at the bottom of the home screen. The worker only reads the time: it does not change the console's clock, so when that clock is 5 minutes or more off the home screen warns you (secure connections, like the cover update, check the console clock).
 
+## The console clock
+
+The clock above lives while the app is open. HomeTidy can also set the **console** clock from NTP in a run without a screen: it is started when the flag file `/dev_hdd0/hometidy/boot.flag` exists. The app removes the flag, asks NTP until a server answers (it keeps trying for up to 30 seconds while the network comes up), sets the console clock when it is 1 second or more off, and quits to the XMB. The screen stays black for those few seconds and nothing is drawn. It writes `hometidy.boot.log` (the log of your last normal run is not touched). A flag found when the console has been up for more than 10 minutes is ignored, so a normal start is never swallowed.
+
+To run it now: write `force` in `boot.flag` (a test run: it sets the clock even if it is right, to the NTP time) and open HomeTidy. With webMAN MOD you can do both over HTTP: `http://<console ip>/write.ps3/dev_hdd0/hometidy/boot.flag&t=force`, then `http://<console ip>/play.ps3?HTDY00001`. The result is in `hometidy.boot.log`. The XMB still applies the time zone and the Summer Time switch you set in `Settings > Date and Time Settings`; the run sets the true (UTC) time.
+
+**Not at every boot yet.** The idea is a webMAN boot script (`/dev_hdd0/boot_init.txt`) that writes the flag and opens the app:
+
+```text
+wait xmb
+wait 9
+/write.ps3/dev_hdd0/hometidy/boot.flag&t=boot
+/play.ps3?HTDY00001
+```
+
+On the author's console (webMAN MOD 1.47.48) the script wrote the flag, but `/play.ps3?HTDY00001` inside a script did not open the app, although the same request over HTTP does. So this is not installed by default; try it only if you are willing to check `hometidy.boot.log` after a reboot. A plugin that runs from boot on its own would need the Sony SDK.
+
 ## Games on an NTFS drive
 
 webMAN reads NTFS with a driver of its own, so no other app can open the drive: `/dev_ntfs0:` exists for webMAN and its FTP server only. What HomeTidy reads is on the internal disk. For every game on the drive webMAN keeps a stub in `/dev_hdd0/tmp/wmtmp` (`<name>.ntfs[PS3ISO]`, `<name>.iso.ntfs[PS3ISO]`, or `[PSXISO]` for PS1) and takes the game's cover from the image next to the stub.
@@ -95,6 +112,8 @@ Patterns are matched as whole words against the lowercase title without punctuat
   covers.db                             what the cover update wrote (repository id and local id per cover)
   cacert.pem                            trusted root certificates, written at each cover update
   series.txt                            optional, your series rules
+  boot.flag                             the boot script's request for a boot run (removed by the app)
+  hometidy.boot.log                     what the boot run did
   hometidy.log                          what this run did (flushed line by line)
   hometidy.prev.log                     the run before, kept in case of a crash
 ```

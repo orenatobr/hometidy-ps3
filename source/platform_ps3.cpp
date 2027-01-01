@@ -100,13 +100,6 @@ struct LogGuard {
     }
 };
 
-// 64 bits the console's random number generator gives; the timebase mixed in keeps the nonce unpredictable if it fails.
-std::uint64_t randomBits() {
-    std::uint64_t v = 0;
-    if (sysGetRandomNumber(&v, sizeof v) != 0) v = 0;
-    return v ^ (static_cast<std::uint64_t>(sysGetSystemTime()) * 0x9E3779B97F4A7C15ULL);
-}
-
 // ---- clock ----
 ntp::Clock g_clock;
 std::atomic<bool> g_stopClock{false};
@@ -115,7 +108,7 @@ bool g_netUp = false;
 // The background NTP worker: a lv2 thread that lives until the process ends.
 void clockThread(void*) {
     const std::unique_ptr<ntp::Transport> net = ntp::makeUdpTransport();
-    ntp::run(*net, []() { return platform::rawUnixMs(); }, randomBits, g_clock, []() { return g_stopClock.load(); },
+    ntp::run(*net, []() { return platform::rawUnixMs(); }, []() { return platform::randomBits(); }, g_clock, []() { return g_stopClock.load(); },
              [](int ms) { usleep(static_cast<useconds_t>(ms) * 1000); }, [](const std::string& line) { platform::log("%s", line.c_str()); });
     sysThreadExit(0);
 }
@@ -230,6 +223,7 @@ Env init() {
         env.roots.push_back({std::string(base) + "/PSXISO", library::Platform::Psx});
     }
     env.wmtmpDir = "/dev_hdd0/tmp/wmtmp";
+    env.bootFlag = env.appDir + "/boot.flag";
     env.storageOk = fsx::isDir("/dev_hdd0");
 
     s32 value = 0;
@@ -248,14 +242,19 @@ Env init() {
 
     // Keep the last two runs of the log: a crash leaves the previous one readable.
     fsx::makeDirs(env.appDir);
-    fsx::removeFile(env.appDir + "/hometidy.prev.log");
-    fsx::renameFile(env.appDir + "/hometidy.log", env.appDir + "/hometidy.prev.log");
-    g_log = fopen((env.appDir + "/hometidy.log").c_str(), "w");
+    // A boot run (the flag is there) writes its own log, so the log of the last normal run stays readable.
+    if (fsx::exists(env.bootFlag)) {
+        g_log = fopen((env.appDir + "/hometidy.boot.log").c_str(), "w");
+    } else {
+        fsx::removeFile(env.appDir + "/hometidy.prev.log");
+        fsx::renameFile(env.appDir + "/hometidy.log", env.appDir + "/hometidy.prev.log");
+        g_log = fopen((env.appDir + "/hometidy.log").c_str(), "w");
+    }
     return env;
 }
 
 std::unique_ptr<http::Client> makeHttp(const Env& env) {
-    if (!g_netUp) g_netUp = netInitialize() == 0;
+    networkUp();
     // curl 7.64 reads the trusted roots from a file: write the bundle that is built into the app.
     const std::string ca = env.appDir + "/cacert.pem";
     fsx::makeDirs(env.appDir);
@@ -340,6 +339,28 @@ long long rawUnixMs() {
     return static_cast<long long>(sec) * 1000 + static_cast<long long>(nsec / 1000000);
 }
 
+long long uptimeSeconds() { return static_cast<long long>(sysGetSystemTime()) / 1000000; }
+
+long long tickMs() { return static_cast<long long>(sysGetSystemTime()) / 1000; }
+
+// The console's random number generator; the timebase mixed in keeps the result unpredictable if it fails.
+std::uint64_t randomBits() {
+    std::uint64_t v = 0;
+    if (sysGetRandomNumber(&v, sizeof v) != 0) v = 0;
+    return v ^ (static_cast<std::uint64_t>(sysGetSystemTime()) * 0x9E3779B97F4A7C15ULL);
+}
+
+bool networkUp() {
+    if (!g_netUp) g_netUp = netInitialize() == 0;
+    return g_netUp;
+}
+
+bool setConsoleClock(long long utcMs) {
+    const s32 rc = sysSetCurrentTime(static_cast<u64>(utcMs / 1000), static_cast<u64>(utcMs % 1000) * 1000000);
+    log("clock: sysSetCurrentTime rc=%d", int(rc));
+    return rc == 0;
+}
+
 const ntp::Clock& clock() { return g_clock; }
 
 ntp::Local localNow() {
@@ -353,7 +374,7 @@ void startClock() {
     static bool started = false;
     if (started) return;
     started = true;
-    if (!g_netUp) g_netUp = netInitialize() == 0;
+    networkUp();
     sys_ppu_thread_t id;
     char name[] = "hometidy_ntp";
     const s32 rc = sysThreadCreate(&id, clockThread, nullptr, 1500, 128 * 1024, 0, name);

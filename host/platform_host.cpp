@@ -37,6 +37,7 @@ Env init() {
                  {g_root + "/dev_hdd0/PS2ISO", library::Platform::Ps2},
                  {g_root + "/dev_hdd0/PSXISO", library::Platform::Psx}};
     env.wmtmpDir = g_root + "/dev_hdd0/tmp/wmtmp";
+    env.bootFlag = env.appDir + "/boot.flag";
     env.deviceRoot = g_root;
     env.storageOk = fsx::isDir(g_root + "/dev_hdd0");
     env.circleConfirms = std::getenv("HOMETIDY_CIRCLE") != nullptr;
@@ -225,6 +226,21 @@ long long rawUnixMs() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(now).count();
 }
 
+long long uptimeSeconds() { return 1LL << 40; }  // the preview was never "just booted"
+
+long long tickMs() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+std::uint64_t randomBits() {
+    static std::random_device rd;
+    return (std::uint64_t(rd()) << 32) | rd();
+}
+
+bool networkUp() { return true; }
+
+bool setConsoleClock(long long) { return false; }  // the host never changes the computer's clock
+
 const ntp::Clock& clock() { return g_clock; }
 
 // HOMETIDY_TZ (minutes east of UTC, standard time) stands for the console's time zone; without it the computer's zone.
@@ -242,7 +258,7 @@ void startClock() {
     if (!std::getenv("HOMETIDY_NTP") || g_clockThread.joinable()) return;
     g_clockThread = std::thread([] {
         const auto net = ntp::makeUdpTransport();
-        ntp::run(*net, rawUnixMs, [] { static std::random_device rd; return (std::uint64_t(rd()) << 32) | rd(); }, g_clock, [] { return g_stopClock.load(); }, [](int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); },
+        ntp::run(*net, rawUnixMs, randomBits, g_clock, [] { return g_stopClock.load(); }, [](int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); },
                  [](const std::string& line) { log("%s", line.c_str()); });
     });
 }
