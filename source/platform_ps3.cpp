@@ -356,6 +356,7 @@ bool networkUp() {
 }
 
 bool setConsoleClock(long long utcMs) {
+    if (utcMs <= 0) return false;  // never hand the system a negative time
     const s32 rc = sysSetCurrentTime(static_cast<u64>(utcMs / 1000), static_cast<u64>(utcMs % 1000) * 1000000);
     log("clock: sysSetCurrentTime rc=%d", int(rc));
     return rc == 0;

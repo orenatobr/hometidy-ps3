@@ -1,6 +1,7 @@
 #include "bootsync.h"
 
 #include <cstdio>
+#include <vector>
 
 #include "fsx.h"
 
@@ -29,28 +30,48 @@ Result run(ntp::Transport& net, const std::function<long long()>& rawUnixMs, con
     const long long start = tickMs();
     while (true) {
         ++r.rounds;
-        ntp::Clock clock;
-        const ntp::SyncResult s = ntp::syncOnce(net, rawUnixMs, random, clock);
-        if (s.ok) {
+        // Ask each server on its own; stop at the first two that agree.
+        struct Answer {
+            std::size_t server;
+            long long offsetMs;
+        };
+        std::vector<Answer> answers;
+        const auto& hosts = ntp::servers();
+        for (std::size_t i = 0; i < hosts.size(); ++i) {
+            ntp::Clock scratch;
+            const ntp::SyncResult s = ntp::syncOnce(net, rawUnixMs, random, scratch, {hosts[i]});
+            if (!s.ok) continue;
             r.synced = true;
-            r.offsetMs = s.offsetMs;
             char b[160];
-            std::snprintf(b, sizeof b, "boot: %s answered, the console clock is %+lld ms off (round %d)", ntp::servers()[std::size_t(s.server)].c_str(), -s.offsetMs,
-                          r.rounds);
+            std::snprintf(b, sizeof b, "boot: %s answered, the console clock is %+lld ms off (round %d)", hosts[i].c_str(), -s.offsetMs, r.rounds);
             say(b);
-            const long long off = s.offsetMs < 0 ? -s.offsetMs : s.offsetMs;
-            if (force || off >= kMinOffsetMs) {
-                if (setClock(clock.utcMs(rawUnixMs()))) r.set = true;
-                else r.setFailed = true;
-                say(r.set ? "boot: console clock set" : "boot: the system refused to set the console clock");
-            } else {
-                say("boot: close enough, the console clock is left alone");
+            for (const Answer& other : answers) {
+                const long long gap = other.offsetMs > s.offsetMs ? other.offsetMs - s.offsetMs : s.offsetMs - other.offsetMs;
+                if (gap > kAgreeMs) continue;
+                // two servers agree
+                r.unconfirmed = false;
+                r.offsetMs = (other.offsetMs + s.offsetMs) / 2;
+                const long long utc = rawUnixMs() + r.offsetMs;
+                const long long off = r.offsetMs < 0 ? -r.offsetMs : r.offsetMs;
+                if (utc < kEarliestMs || utc >= kLatestMs) {
+                    r.implausible = true;
+                    say("boot: the servers agree on a time outside the plausible window, the console clock is left alone");
+                } else if (force || off >= kMinOffsetMs) {
+                    if (setClock(utc)) r.set = true;
+                    else r.setFailed = true;
+                    say(r.set ? "boot: console clock set" : "boot: the system refused to set the console clock");
+                } else {
+                    say("boot: close enough, the console clock is left alone");
+                }
+                return r;
             }
-            return r;
+            answers.push_back({i, s.offsetMs});
         }
-        say("boot: no server answered yet");
+        r.unconfirmed = !answers.empty();
+        say(answers.empty() ? "boot: no server answered yet" : "boot: no two servers agree yet");
         if (tickMs() - start >= kDeadlineMs) {
-            say("boot: gave up, no network or no answer in time");
+            say(r.unconfirmed ? "boot: gave up, the answer was not confirmed by a second server (the clock is left alone)"
+                              : "boot: gave up, no network or no answer in time");
             return r;
         }
         sleepMs(kRetryMs);

@@ -2888,6 +2888,9 @@ struct BootWorld {
     bool allowSet = true;
     std::vector<std::string> log;
     BootWorld() { net.now = &now; }
+    void allServers(long long offset) {
+        for (const auto& h : ntp::servers()) net.offsetOf[h] = offset;
+    }
     bootsync::Result go(bool force = false) {
         return bootsync::run(net, [this]() { return now; }, testRandom, [this]() { return tick; },
                              [this](long long utc) {
@@ -2905,27 +2908,63 @@ struct BootWorld {
 };
 
 static void testBootSync() {
-    {  // the console clock is 3 h 5 min behind: it is set once, to the time NTP says
+    const long long kThreeHours = 3 * 3600 * 1000LL + 5 * 60 * 1000;
+    {  // the console clock is 3 h 5 min behind and three servers agree: it is set once, to the time NTP says
         BootWorld w;
-        w.net.offsetOf["pool.ntp.org"] = 3 * 3600 * 1000LL + 5 * 60 * 1000;
+        w.allServers(kThreeHours);
         const long long before = w.now;
         const auto r = w.go();
         CHECK(r.synced && r.set && !r.setFailed && r.rounds == 1);
         CHECK_EQ(int(w.setTo.size()), 1);
-        if (!w.setTo.empty()) CHECK(std::llabs(w.setTo[0] - (before + 3 * 3600 * 1000LL + 5 * 60 * 1000)) < 200);
+        if (!w.setTo.empty()) CHECK(std::llabs(w.setTo[0] - (before + kThreeHours)) < 300);
         CHECK(!w.log.empty());
     }
     {  // a clock that is right within a second is left alone
         BootWorld w;
-        w.net.offsetOf["pool.ntp.org"] = 400;
+        w.allServers(400);
         const auto r = w.go();
         CHECK(r.synced && !r.set && !r.setFailed && w.setTo.empty());
     }
     {  // a forced test run sets the clock even when it is right, to the NTP time
         BootWorld w;
-        w.net.offsetOf["pool.ntp.org"] = 40;
+        w.allServers(40);
         const auto r = w.go(true);
         CHECK(r.synced && r.set && w.setTo.size() == 1);
+    }
+    {  // one server is not enough: a forged answer alone cannot move the clock
+        BootWorld w;
+        w.net.offsetOf["pool.ntp.org"] = kThreeHours;
+        const auto r = w.go();
+        CHECK(r.synced && !r.set && r.unconfirmed && w.setTo.empty());
+        CHECK(w.tick >= bootsync::kDeadlineMs);  // it kept looking for a second opinion until the deadline
+    }
+    {  // one server lies, two agree: the two win
+        BootWorld w;
+        w.net.offsetOf["pool.ntp.org"] = 3600 * 1000LL * 24 * 400;  // more than a year off
+        w.net.offsetOf["time.cloudflare.com"] = kThreeHours;
+        w.net.offsetOf["time.google.com"] = kThreeHours + 300;
+        const long long before = w.now;
+        const auto r = w.go();
+        CHECK(r.set && w.setTo.size() == 1);
+        if (!w.setTo.empty()) CHECK(std::llabs(w.setTo[0] - (before + kThreeHours + 150)) < 400);
+    }
+    {  // nobody agrees with anybody
+        BootWorld w;
+        w.net.offsetOf["pool.ntp.org"] = 60000;
+        w.net.offsetOf["time.cloudflare.com"] = 120000;
+        w.net.offsetOf["time.google.com"] = 180000;
+        const auto r = w.go();
+        CHECK(!r.set && r.unconfirmed && w.setTo.empty());
+    }
+    {  // all agree but the time is not a plausible one (far in the future, or before this release): refused
+        BootWorld w;
+        w.allServers(3600 * 1000LL * 24 * 365 * 80);
+        auto r = w.go();
+        CHECK(r.synced && !r.set && r.implausible && w.setTo.empty());
+        BootWorld past;
+        past.allServers(-3600 * 1000LL * 24 * 365);  // a year back: before 2027
+        r = past.go();
+        CHECK(!r.set && r.implausible && past.setTo.empty());
     }
     {  // the network comes up late: the first rounds fail, a later one answers
         BootWorld w;
@@ -2935,26 +2974,28 @@ static void testBootSync() {
             int& calls;
             Late(FakeNtp& i, int& c) : inner(i), calls(c) {}
             Bytes exchange(const std::string& h, const ntp::Packet& p, int t) override {
-                if (++calls == 10) inner.offsetOf["pool.ntp.org"] = 120000;  // the second round starts here
+                if (++calls == 10) {  // the second round starts here (3 servers x 3 queries failed before)
+                    for (const auto& host : ntp::servers()) inner.offsetOf[host] = 120000;
+                }
                 return inner.exchange(h, p, t);
             }
         } late(w.net, calls);
         const auto r = bootsync::run(late, [&]() { return w.now; }, testRandom, [&]() { return w.tick; },
                                      [&](long long utc) { w.setTo.push_back(utc); return true; },
                                      [&](int ms) { w.tick += ms; w.now += ms; }, {}, false);
-        CHECK(r.synced && r.set && r.rounds == 2);  // a round with nobody answering is 9 queries: 3 per server
+        CHECK(r.synced && r.set && r.rounds == 2);
         CHECK_EQ(int(w.setTo.size()), 1);
     }
     {  // no network at all: it gives up at the deadline and touches nothing
         BootWorld w;
         const auto r = w.go();
-        CHECK(!r.synced && !r.set && w.setTo.empty());
+        CHECK(!r.synced && !r.set && !r.unconfirmed && w.setTo.empty());
         CHECK(w.tick >= bootsync::kDeadlineMs);
         CHECK(w.tick < bootsync::kDeadlineMs + 10000);
     }
     {  // the system refuses to set the clock: reported, not retried
         BootWorld w;
-        w.net.offsetOf["pool.ntp.org"] = 60000;
+        w.allServers(60000);
         w.allowSet = false;
         const auto r = w.go();
         CHECK(r.synced && !r.set && r.setFailed);

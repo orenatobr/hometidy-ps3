@@ -34,16 +34,27 @@ Wanted wanted(const std::string& flagPath, long long uptimeSeconds, bool* force 
 constexpr int kDeadlineMs = 30000;
 constexpr long long kMinOffsetMs = 1000;
 
+/// NTP is not authenticated, so the console clock is only written when two different servers agree within this.
+constexpr long long kAgreeMs = 2000;
+
+/// The clock is never set outside this window (unix ms): 2027-01-01, the first release that writes the clock, up to
+/// 2070-01-01. An answer outside it is refused even when two servers agree.
+constexpr long long kEarliestMs = 1798761600000LL;
+constexpr long long kLatestMs = 3155760000000LL;
+
 struct Result {
-    bool synced = false;  ///< A server answered.
-    bool set = false;     ///< The console clock was changed.
-    bool setFailed = false;  ///< It needed changing and the system refused.
+    bool synced = false;      ///< A server answered.
+    bool set = false;         ///< The console clock was changed.
+    bool unconfirmed = false; ///< Servers answered but no two agreed: nothing was written.
+    bool implausible = false; ///< Two servers agreed on a time outside the window: nothing was written.
+    bool setFailed = false;   ///< It needed changing and the system refused.
     long long offsetMs = 0;
     int rounds = 0;
 };
 
-/// Syncs until a server answers (the network may still be coming up) or the deadline passes, then sets the console
-/// clock when it is off by at least kMinOffsetMs. Sets it at most once.
+/// Asks the servers one by one until two of them agree within kAgreeMs (the network may still be coming up) or the
+/// deadline passes, then sets the console clock, to the mean of the two, when it is off by at least kMinOffsetMs and the
+/// result is inside the window. Sets it at most once.
 ///
 /// Args:
 ///     net: The transport.
