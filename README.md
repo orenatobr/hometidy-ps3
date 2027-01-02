@@ -17,11 +17,11 @@ It runs on the console, with the controller. No computer needed. There is a sibl
 
 1. Download `hometidy_ps3_v<version>.pkg` (for example `hometidy_ps3_v1.0.2.pkg`) from the [latest release](../../releases/latest). What changed is in the release notes and in [CHANGELOG.md](CHANGELOG.md).
 2. Copy it to a USB drive (or to `/dev_hdd0/packages` over FTP) and install it from the XMB: **Game > Package Manager > Install Package Files** (or **Game > Install Package Files**, depending on your firmware).
-3. Start **HomeTidy** from the Game column. You can also run `hometidy_ps3_v<version>.self` from a file manager such as multiMAN.
+3. Start **HomeTidy** from the Video column. You can also run `hometidy_ps3_v<version>.self` from a file manager such as multiMAN.
 
 Needs a console with custom firmware and webMAN MOD (written for the setup of the author: Evilnat 4.92.x). The app is in US English.
 
-The icon is in the **PlayStation Network** column of the XMB, not in the Game column: its package category is `HM` (the firmware lists that category there), so it is not mixed with your PS3 and PSN games when you group the game column by category. If it does not move after an update, restart the XMB or the console.
+The icon is in the **Video** column of the XMB, not in the Game column: its package category is `AV` (the firmware lists that category there), so it is not mixed with your PS3 and PSN games when you group the game column by category. If it does not move after an update, restart the XMB or the console.
 
 ## How it works
 

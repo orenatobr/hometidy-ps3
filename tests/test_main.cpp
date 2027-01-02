@@ -3018,7 +3018,7 @@ static void testPackageCategory() {
     cat.erase(std::remove_if(cat.begin(), cat.end(), [](char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; }), cat.end());
     static const char* const valid[] = {"GD", "DG", "HG", "AM", "AP", "AS", "AT", "AV", "BV", "WT", "HM", "CB", "SF", "2P", "2G", "1P", "PP", "MN", "PE", "2D", "SD", "MS"};
     CHECK(std::find(std::begin(valid), std::end(valid), cat) != std::end(valid));
-    CHECK_EQ(cat, std::string("HM"));  // not HG (mixed with PSN games), not SF (vanishes), not a made-up code (does not open)
+    CHECK_EQ(cat, std::string("AV"));  // the Video column: not HG (mixed with PSN games), not HM (PSN column), not SF (vanishes), not a made-up code (does not open)
 }
 
 int main() {
